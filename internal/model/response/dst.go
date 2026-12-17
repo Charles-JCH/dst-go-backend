@@ -6,33 +6,35 @@ import (
 )
 
 type DstResp struct {
-	ID          uint64 `json:"id"`
-	ServerID    uint64 `json:"serverID"`
-	Slot        int    `json:"slot"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	MaxPlayers  int    `json:"maxPlayers"`
-	// HasPassword 是否设置了房间密码，密码本身不返回
-	HasPassword bool     `json:"hasPassword"`
-	Status      int      `json:"status"`
-	Mods        []string `json:"mods"`
-	// MasterOverrides、CavesOverrides 与默认值不同的世界设置，未设置的项取 WorldOptionResp.Default
+	ID              uint64            `json:"id"`
+	ServerID        uint64            `json:"serverID"`
+	Slot            int               `json:"slot"`
+	Name            string            `json:"name"`
+	Description     string            `json:"description"`
+	MaxPlayers      int               `json:"maxPlayers"`
+	HasPassword     bool              `json:"hasPassword"`
+	Status          int               `json:"status"`
+	Mods            []string          `json:"mods"`
 	MasterOverrides map[string]string `json:"masterOverrides"`
 	CavesOverrides  map[string]string `json:"cavesOverrides"`
-	// IsWorldPending 世界设置已保存但还未应用到服务器
-	IsWorldPending bool      `json:"isWorldPending"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	IsWorldPending  bool              `json:"isWorldPending"`
+	CreatedAt       time.Time         `json:"createdAt"`
+	UpdatedAt       time.Time         `json:"updatedAt"`
+}
+
+type DstListItemResp struct {
+	*DstResp
+	ServerName    string `json:"serverName"`
+	IsAgentOnline bool   `json:"isAgentOnline"`
 }
 
 type DstListResp struct {
-	List     []DstResp `json:"list"`
-	Total    int64     `json:"total"`
-	Page     int       `json:"page"`
-	PageSize int       `json:"pageSize"`
+	List     []DstListItemResp `json:"list"`
+	Total    int64             `json:"total"`
+	Page     int               `json:"page"`
+	PageSize int               `json:"pageSize"`
 }
 
-// WorldOptionResp 一项世界设置；category 为 worldgen（仅生成新世界时生效）或 settings（重启后生效）
 type WorldOptionResp struct {
 	Name       string                 `json:"name"`
 	Label      string                 `json:"label"`
@@ -48,12 +50,12 @@ type WorldOptionValueResp struct {
 	Label string `json:"label"`
 }
 
-// WorldOptionsResp 地面和洞穴可修改的世界设置，按游戏中的分组和顺序排列
 type WorldOptionsResp struct {
 	Master []WorldOptionResp `json:"master"`
 	Caves  []WorldOptionResp `json:"caves"`
 }
 
+// ToDstResp 组装存档响应，隐藏房间密码并保留设置状态。
 func ToDstResp(dst *entity.Dst) *DstResp {
 	mods := dst.Mods
 	if mods == nil {
@@ -78,6 +80,7 @@ func ToDstResp(dst *entity.Dst) *DstResp {
 	}
 }
 
+// nonNilMap 将 nil 转为空映射，确保 JSON 输出空对象。
 func nonNilMap(m map[string]string) map[string]string {
 	if m == nil {
 		return map[string]string{}

@@ -54,6 +54,7 @@ func NewSMSCache(client *redis.Client) SMSCache {
 	return &smsCache{client: client}
 }
 
+// SetCode 按业务场景和手机号保存限时验证码。
 func (c *smsCache) SetCode(ctx context.Context, scene, phone, code string, ttl time.Duration) error {
 	if ttl.Milliseconds() <= 0 {
 		return fmt.Errorf("短信验证码有效期须至少为 1 毫秒")
@@ -67,6 +68,7 @@ func (c *smsCache) SetCode(ctx context.Context, scene, phone, code string, ttl t
 	return nil
 }
 
+// ConsumeCode 原子校验短信验证码，成功后销毁，失败时限制重试次数。
 func (c *smsCache) ConsumeCode(ctx context.Context, scene, phone string, code string) (bool, error) {
 	key := smsCodeKey(scene, phone)
 	result, err := consumeCodeLua.Run(ctx, c.client, []string{key}, code).Int64()
@@ -79,6 +81,7 @@ func (c *smsCache) ConsumeCode(ctx context.Context, scene, phone string, code st
 	return result == 1, nil
 }
 
+// smsCodeKey 按场景和手机号生成验证码缓存键。
 func smsCodeKey(scene, phone string) string {
 	return smsCodePrefix + scene + ":" + phone
 }

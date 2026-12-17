@@ -47,17 +47,17 @@ func NewTokenManager(cfg Config) TokenManager {
 	return &tokenManager{cfg: cfg}
 }
 
-// GenerateAccessToken 生成 AccessToken
+// GenerateAccessToken 签发用户访问令牌。
 func (m *tokenManager) GenerateAccessToken(userID uint64, username string, role string, tokenVersion uint64) (string, error) {
 	return m.generateToken(userID, username, role, tokenVersion, m.cfg.AccessSecret, m.cfg.AccessExpire)
 }
 
-// GenerateRefreshToken 生成 RefreshToken
+// GenerateRefreshToken 签发用户刷新令牌。
 func (m *tokenManager) GenerateRefreshToken(userID uint64, username string, role string, tokenVersion uint64) (string, error) {
 	return m.generateToken(userID, username, role, tokenVersion, m.cfg.RefreshSecret, m.cfg.RefreshExpire)
 }
 
-// ParseToken 检验并解析 Token
+// ParseToken 按令牌类型验证签名、签发方和有效期。
 func (m *tokenManager) ParseToken(tokenString string, isRefresh bool) (*CustomClaims, error) {
 	secret := m.cfg.AccessSecret
 	if isRefresh {
@@ -87,7 +87,7 @@ func (m *tokenManager) ParseToken(tokenString string, isRefresh bool) (*CustomCl
 	return nil, errors.New("token 无效或已过期")
 }
 
-// GenerateAgentToken 生成 AgentToken
+// GenerateAgentToken 签发绑定服务器 ID 和版本号的 Agent 令牌。
 func (m *tokenManager) GenerateAgentToken(serverID uint64, version uint64) (string, error) {
 	if serverID == 0 || version == 0 {
 		return "", errors.New("serverID 或 version 无效")
@@ -105,7 +105,7 @@ func (m *tokenManager) GenerateAgentToken(serverID uint64, version uint64) (stri
 	return token.SignedString([]byte(m.cfg.AgentSecret))
 }
 
-// ParseAgentToken 校验并解析 AgentToken
+// ParseAgentToken 验证 Agent 令牌并提取服务器 ID 和版本号。
 func (m *tokenManager) ParseAgentToken(tokenString string) (uint64, uint64, error) {
 	claims := &agentClaims{}
 	token, err := jwt.ParseWithClaims(
@@ -136,6 +136,7 @@ func (m *tokenManager) ParseAgentToken(tokenString string) (uint64, uint64, erro
 	return serverID, claims.Version, nil
 }
 
+// generateToken 按指定密钥和有效期签发用户令牌。
 func (m *tokenManager) generateToken(userID uint64, username, role string, tokenVersion uint64, secret string, expire time.Duration) (string, error) {
 	now := time.Now()
 	claims := CustomClaims{

@@ -3,6 +3,7 @@ package agentclient
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,11 +12,10 @@ import (
 
 const uninstallStepTimeout = 30 * time.Second
 
-// Uninstall 停用 systemd 服务并删除安装文件，最后停止服务让 Agent 自己退出。
-// 已启动的游戏进程不受影响（服务配置了 KillMode=process）。
+// Uninstall 删除安装文件并停止 Agent 服务，保留运行中的游戏进程。
 func Uninstall(ctx context.Context, cfg ServiceConfig) {
 	if err := checkServiceConfig(cfg); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "agent 卸载失败: %v\n", err)
+		slog.ErrorContext(ctx, "Agent 卸载失败", "error", err)
 		return
 	}
 
@@ -24,18 +24,16 @@ func Uninstall(ctx context.Context, cfg ServiceConfig) {
 		{"rm", "-f", cfg.UnitPath},
 		{"rm", "-rf", cfg.InstallDir},
 		{"systemctl", "daemon-reload"},
-		// --no-block：只提交停止请求，命令返回后 systemd 再结束本进程
 		{"systemctl", "stop", "--no-block", cfg.Name},
 	}
 	for _, args := range steps {
 		if err := runPrivileged(ctx, args...); err != nil {
-			// 继续执行后面的步骤，尽量清理干净
-			_, _ = fmt.Fprintf(os.Stderr, "agent 卸载步骤失败 command=%v error=%v\n", args, err)
+			slog.WarnContext(ctx, "Agent 卸载步骤失败", "command", args, "error", err)
 		}
 	}
 }
 
-// checkServiceConfig 防止配置缺失时删除错误的路径
+// checkServiceConfig 校验服务名和安装路径，防止卸载时误删系统目录。
 func checkServiceConfig(cfg ServiceConfig) error {
 	if cfg.Name == "" || cfg.UnitPath == "" || cfg.InstallDir == "" {
 		return fmt.Errorf("未配置安装位置")
@@ -49,7 +47,7 @@ func checkServiceConfig(cfg ServiceConfig) error {
 	return nil
 }
 
-// runPrivileged root 直接执行，其他用户通过免密 sudo 执行
+// runPrivileged 执行特权命令，非 root 用户通过免密 sudo 提权。
 func runPrivileged(ctx context.Context, args ...string) error {
 	if os.Geteuid() != 0 {
 		args = append([]string{"sudo", "-n"}, args...)

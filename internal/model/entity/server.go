@@ -13,12 +13,12 @@ type Server struct {
 	OSName            string       `gorm:"type:varchar(128);comment:操作系统" json:"osName"`
 	Arch              string       `gorm:"type:varchar(16);comment:系统架构(amd64/arm64)" json:"arch"`
 	GameEnv           []GameEnvRef `gorm:"type:json;serializer:json;comment:已部署的游戏环境" json:"gameEnv"`
-	Mods              []string     `gorm:"type:json;serializer:json;comment:模组" json:"mods"`
 	UserID            uint64       `gorm:"type:bigint;not null;uniqueIndex:uk_server_user_ip_port,priority:1;comment:所属用户ID" json:"userID"`
 	AgentTokenVersion uint64       `gorm:"not null;default:1;comment:Agent令牌版本，递增后旧令牌失效" json:"-"`
 	SSHHostKey        string       `gorm:"type:text;comment:SSH主机公钥，首次连接时记录，之后每次连接都核对" json:"-"`
 }
 
+// TableName 返回服务器表名。
 func (Server) TableName() string {
 	return "server"
 }

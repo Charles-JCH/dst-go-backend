@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// RateLimit 按客户端 IP 限流，避免个别客户端占满整个接口的额度
+// RateLimit 按客户端 IP 限制时间窗口内的请求次数。
 func RateLimit(limiter redis.Limiter, limit int64, window time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		key := "ratelimit:ip:" + c.ClientIP()

@@ -9,6 +9,10 @@ type ListTaskReq struct {
 	ResourceID   uint64 `form:"resourceID"`
 }
 
+type ListActiveTaskReq struct {
+	BeforeID uint64 `form:"beforeID"`
+}
+
 type ListTaskLogReq struct {
 	AfterID uint64 `form:"afterID"`
 	Limit   int    `form:"limit,default=500" binding:"min=1,max=1000"`

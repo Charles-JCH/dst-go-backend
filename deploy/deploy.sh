@@ -1,17 +1,6 @@
 #!/usr/bin/env bash
-# 打包前后端并更新到平台服务器（Linux / macOS / Windows Git Bash 均可运行）
-#
-# 用法：deploy/deploy.sh root@43.155.211.217
-#
-# 服务器上的更新步骤见 deploy/update.sh。目录结构（WorkingDirectory=/opt/game-panel）：
-#   game-panel                 平台程序
-#   config/config.yaml         配置文件，含密钥，只在服务器上维护，本脚本不会上传或覆盖
-#   scripts/dst.sh             安装 Agent 时上传到用户服务器的脚本
-#   storage/agent/             Agent 程序 dst-agent-linux-amd64、dst-agent-linux-arm64
-#   storage/data/              SQLite 数据库，本脚本不会改动
-#   web/                       前端页面，由 Nginx 提供
-#
-# 建议先配置 SSH 密钥登录（ssh-copy-id），否则上传和更新各要输入一次密码。
+# 打包并部署前后端，保留服务器上的配置和数据库。
+# 用法 deploy/deploy.sh <用户@服务器地址>
 set -euo pipefail
 
 HOST="${1:-}"

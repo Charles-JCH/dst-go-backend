@@ -11,11 +11,9 @@ import (
 	"strings"
 )
 
-// maxSlot 存档槽位上限，与 dst.sh 的 DST_SLOT_COUNT 一致
 const maxSlot = 5
 
-// writeConfig 写入平台生成的配置文件。先校验全部文件名再写入，避免写到一半才发现非法文件；
-// 存档目录不存在时写入失败（需先初始化）
+// writeConfig 校验槽位和全部目标路径后再写入配置文件。
 func (e *Executor) writeConfig(ctx context.Context, payload protocol.CmdPayload, onLog LogFunc) error {
 	if payload.Slot < 1 || payload.Slot > maxSlot {
 		return fmt.Errorf("存档槽位不合法 slot=%d", payload.Slot)
@@ -44,7 +42,7 @@ func (e *Executor) writeConfig(ctx context.Context, payload protocol.CmdPayload,
 	return nil
 }
 
-// configPath 把配置文件名换算成固定路径，只接受协议中定义的文件名
+// configPath 将白名单内的配置文件名映射到固定路径。
 func (e *Executor) configPath(name string, slot int) (string, error) {
 	clusterDir := path.Join(e.cfg.ClusterRoot, fmt.Sprintf("Cluster_%d", slot))
 	switch name {
@@ -58,8 +56,7 @@ func (e *Executor) configPath(name string, slot int) (string, error) {
 	}
 }
 
-// installFile 先写临时文件，再用 install 放到目标位置并交给游戏用户；
-// Agent 不一定以 root 运行，游戏目录属于游戏用户，需要通过 sudo 写入
+// installFile 按指定权限安装文件并将所有权交给游戏用户。
 func (e *Executor) installFile(ctx context.Context, target string, content string, mode string) error {
 	tmp, err := os.CreateTemp("", "dst-config-*")
 	if err != nil {
@@ -88,7 +85,7 @@ func (e *Executor) installFile(ctx context.Context, target string, content strin
 	return nil
 }
 
-// fileMode 科雷令牌只允许游戏用户读取
+// fileMode 确定文件权限，科雷令牌仅允许游戏用户读写。
 func fileMode(name string) string {
 	if name == protocol.FileClusterToken {
 		return "0600"

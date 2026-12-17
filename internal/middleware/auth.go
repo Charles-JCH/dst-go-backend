@@ -7,7 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Auth JWT 鉴权中间件
+// Auth 校验访问令牌并将用户资料写入请求上下文。
 func Auth(authService auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, ok := handler.BearerToken(c)
@@ -17,18 +17,14 @@ func Auth(authService auth.Service) gin.HandlerFunc {
 			return
 		}
 
-		identity, err := authService.Authenticate(c.Request.Context(), token)
+		user, err := authService.Authenticate(c.Request.Context(), token)
 		if err != nil {
 			result.Fail(c, err)
 			c.Abort()
 			return
 		}
 
-		// 注入 Gin Context
-		c.Set("userID", identity.UserID)
-		c.Set("username", identity.Username)
-		c.Set("role", identity.Role)
-
+		c.Set(handler.UserKey, user)
 		c.Next()
 	}
 }

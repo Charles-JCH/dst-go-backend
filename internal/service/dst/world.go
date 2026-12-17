@@ -10,36 +10,28 @@ import (
 	"slices"
 )
 
-// 世界设置的分片：地面和洞穴各一份目录和模板
 const (
 	shardMaster = "master"
 	shardCaves  = "caves"
 )
 
-// worldOptionsJSON 世界设置目录，由 scripts/gen_world_options.js 从游戏的 customize.lua 生成
-//
 //go:embed world_options.json
 var worldOptionsJSON []byte
 
 var worldCatalog = mustLoadWorldCatalog()
 
-// worldShard 一个分片的世界设置目录
 type worldShard struct {
-	// Options 可修改的设置，顺序与游戏中一致；默认值取自默认存档
 	Options []response.WorldOptionResp `json:"options"`
-	// Fixed 不在目录中的键（如 has_ocean、由地面控制的季节），值为 Lua 字面量，原样写入
-	Fixed map[string]string `json:"fixed"`
-	// allowed 设置项 → 可选值，校验用户输入：值会写入 Lua 文件，只接受目录中的值
+	Fixed   map[string]string          `json:"fixed"`
 	allowed map[string]map[string]bool
 }
 
-// levelDataEntry 模板中 overrides 的一项，Value 为 Lua 字面量
 type levelDataEntry struct {
 	Key   string
 	Value string
 }
 
-// normalizeOverrides 校验世界设置并去掉与默认值相同的项
+// normalizeOverrides 按分片目录校验世界设置，仅保留非默认值。
 func normalizeOverrides(shard string, overrides map[string]string) (map[string]string, error) {
 	catalog := worldCatalog[shard]
 	if catalog == nil {
@@ -61,7 +53,7 @@ func normalizeOverrides(shard string, overrides map[string]string) (map[string]s
 	return result, nil
 }
 
-// renderWorldFiles 生成地面和洞穴的 leveldataoverride.lua
+// renderWorldFiles 分别生成地面和洞穴的世界配置文件。
 func renderWorldFiles(master map[string]string, caves map[string]string) ([]protocol.ConfigFile, error) {
 	masterFile, err := renderLevelData(shardMaster, master)
 	if err != nil {
@@ -77,7 +69,7 @@ func renderWorldFiles(master map[string]string, caves map[string]string) ([]prot
 	}, nil
 }
 
-// renderLevelData 生成 leveldataoverride.lua：目录中的设置取用户值或默认值，其余键保留默认存档的值
+// renderLevelData 渲染单个分片的 Lua 配置，保留目录外的固定值。
 func renderLevelData(shard string, overrides map[string]string) (string, error) {
 	catalog := worldCatalog[shard]
 	values := maps.Clone(catalog.Fixed)
@@ -86,7 +78,7 @@ func renderLevelData(shard string, overrides map[string]string) (string, error) 
 		if v, ok := overrides[o.Name]; ok {
 			value = v
 		}
-		values[o.Name] = `"` + value + `"` // 值已按目录校验，不含引号和反斜杠
+		values[o.Name] = `"` + value + `"`
 	}
 
 	keys := make([]string, 0, len(values))
@@ -101,6 +93,7 @@ func renderLevelData(shard string, overrides map[string]string) (string, error) 
 	return render("leveldataoverride_"+shard+".lua.tmpl", entries)
 }
 
+// mustLoadWorldCatalog 加载世界设置目录并构建白名单，目录无效时终止启动。
 func mustLoadWorldCatalog() map[string]*worldShard {
 	var catalog map[string]*worldShard
 	if err := json.Unmarshal(worldOptionsJSON, &catalog); err != nil {
@@ -123,6 +116,7 @@ func mustLoadWorldCatalog() map[string]*worldShard {
 	return catalog
 }
 
+// defaultOf 查找指定世界设置项的默认值。
 func defaultOf(catalog *worldShard, name string) string {
 	for _, o := range catalog.Options {
 		if o.Name == name {

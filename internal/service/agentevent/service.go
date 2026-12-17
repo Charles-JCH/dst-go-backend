@@ -19,23 +19,20 @@ import (
 
 const (
 	queryTimeout = 5 * time.Second
-	maxCPU       = 4096 // 上报的 CPU 核数超出范围视为无效
-	maxOSName    = 128  // 与 server.os_name 列宽一致
+	maxCPU       = 4096
+	maxOSName    = 128
 )
 
-// archPattern Go 的架构名，如 amd64、arm64
 var archPattern = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 
-// Service 处理 Agent 主动上报的事件：上下线、系统配置、资源使用情况，保存后推送给浏览器。
-// 命令相关的确认、日志和结果由 agentcommand 处理
 type Service interface {
 	OnSysInfo(serverID uint64, info protocol.SysInfo)
 	OnMetrics(serverID uint64, metrics protocol.Metrics)
 	OnOnline(serverID uint64)
 	OnOffline(serverID uint64)
+	OnDisconnected(serverID uint64, err error)
 }
 
-// Notifier 向浏览器推送实时事件（realtime.Hub 未导出接口）
 type Notifier interface {
 	Publish(userID uint64, eventType string, data any)
 }
@@ -44,15 +41,14 @@ type service struct {
 	serverRepo   serverrepo.Repository
 	metricsCache cache.MetricsCache
 	notifier     Notifier
-	// owners 在线服务器的所属用户 serverID → userID，心跳每 30 秒一次，避免每次都查库；Agent 下线时删除
-	owners sync.Map
+	owners       sync.Map
 }
 
 func NewService(serverRepo serverrepo.Repository, metricsCache cache.MetricsCache, notifier Notifier) Service {
 	return &service{serverRepo: serverRepo, metricsCache: metricsCache, notifier: notifier}
 }
 
-// OnSysInfo 保存 Agent 上报的系统配置并推送给服务器所属用户；Agent 不可信，入库前校验
+// OnSysInfo 校正并保存系统配置，推送给服务器所属用户。
 func (s *service) OnSysInfo(serverID uint64, info protocol.SysInfo) {
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
@@ -60,7 +56,7 @@ func (s *service) OnSysInfo(serverID uint64, info protocol.SysInfo) {
 	fields := sanitizeSysInfo(info)
 	err := s.serverRepo.UpdateSysInfo(ctx, serverID, fields)
 	if errors.Is(err, repository.ErrNotFound) {
-		return // 服务器已删除
+		return
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "服务器配置保存失败", "serverID", serverID, "error", err)
@@ -81,7 +77,7 @@ func (s *service) OnSysInfo(serverID uint64, info protocol.SysInfo) {
 	})
 }
 
-// OnMetrics 保存 Agent 随心跳上报的资源使用情况并推送给服务器所属用户；Agent 不可信，保存前校验
+// OnMetrics 缓存并推送资源采样，缓存失败时仍推送实时数据。
 func (s *service) OnMetrics(serverID uint64, metrics protocol.Metrics) {
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
@@ -91,7 +87,6 @@ func (s *service) OnMetrics(serverID uint64, metrics protocol.Metrics) {
 		return
 	}
 	m := sanitizeMetrics(metrics, time.Now())
-	// 保存失败只影响历史曲线，仍然推送最新值
 	if err := s.metricsCache.Add(ctx, serverID, m); err != nil {
 		slog.WarnContext(ctx, "资源使用情况保存失败", "serverID", serverID, "error", err)
 	}
@@ -101,18 +96,29 @@ func (s *service) OnMetrics(serverID uint64, metrics protocol.Metrics) {
 	})
 }
 
+// OnOnline 记录 Agent 上线并推送在线状态。
 func (s *service) OnOnline(serverID uint64) {
 	slog.Info("agent 上线", "serverID", serverID)
 	s.publishStatus(serverID, true)
 }
 
+// OnOffline 推送 Agent 下线状态并清除归属缓存。
 func (s *service) OnOffline(serverID uint64) {
 	slog.Info("agent 下线", "serverID", serverID)
 	s.publishStatus(serverID, false)
 	s.owners.Delete(serverID)
 }
 
-// publishStatus 把在线状态推送给服务器所属用户；服务器已删除时不推送
+// OnDisconnected 记录 Agent 断开连接的原因。
+func (s *service) OnDisconnected(serverID uint64, err error) {
+	if err == nil {
+		slog.Info("agent 连接关闭", "serverID", serverID)
+		return
+	}
+	slog.Warn("agent 连接异常断开", "serverID", serverID, "error", err)
+}
+
+// publishStatus 向服务器所属用户推送 Agent 在线状态。
 func (s *service) publishStatus(serverID uint64, isOnline bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
@@ -124,24 +130,24 @@ func (s *service) publishStatus(serverID uint64, isOnline bool) {
 	s.notifier.Publish(userID, response.EventAgentStatus, response.AgentStatusResp{ServerID: serverID, IsOnline: isOnline})
 }
 
-// ownerID 查询服务器所属用户，结果缓存到 Agent 下线；服务器已删除或查询失败时返回 false
+// ownerID 查询并缓存在线服务器的所属用户，避免每次心跳查库。
 func (s *service) ownerID(ctx context.Context, serverID uint64) (uint64, bool) {
 	if userID, ok := s.owners.Load(serverID); ok {
 		return userID.(uint64), true
 	}
 	server, err := s.serverRepo.FindByID(ctx, serverID)
-	if err != nil {
-		slog.WarnContext(ctx, "服务器查询失败，跳过推送", "serverID", serverID, "error", err)
+	if errors.Is(err, repository.ErrNotFound) {
 		return 0, false
 	}
-	if server == nil {
+	if err != nil {
+		slog.WarnContext(ctx, "服务器查询失败，跳过推送", "serverID", serverID, "error", err)
 		return 0, false
 	}
 	s.owners.Store(serverID, server.UserID)
 	return server.UserID, true
 }
 
-// sanitizeSysInfo 超出范围的数值置 0，系统名称截断到列宽，架构名不合法时置空
+// sanitizeSysInfo 修正异常硬件参数并限制系统名称和架构字段的取值。
 func sanitizeSysInfo(info protocol.SysInfo) serverrepo.SysInfoFields {
 	fields := serverrepo.SysInfoFields{
 		CPU:    info.CPU,
@@ -162,7 +168,7 @@ func sanitizeSysInfo(info protocol.SysInfo) serverrepo.SysInfoFields {
 	return fields
 }
 
-// sanitizeMetrics 数值限制在合理范围内：使用率 0～100，其余不小于 0
+// sanitizeMetrics 将 CPU 使用率限制在 0% 至 100%，其余指标下限为零。
 func sanitizeMetrics(m protocol.Metrics, now time.Time) entity.ServerMetrics {
 	return entity.ServerMetrics{
 		Time:       now,

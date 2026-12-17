@@ -9,10 +9,10 @@ import (
 )
 
 type agentConn struct {
-	conn     *websocket.Conn
-	mu       sync.Mutex
-	pending  map[string]struct{}
-	isClosed bool
+	conn          *websocket.Conn
+	mu            sync.Mutex
+	lastCommandID string
+	isClosed      bool
 }
 
 type Hub struct {
@@ -29,13 +29,11 @@ func NewHub() *Hub {
 	}
 }
 
+// Register 注册 Agent 连接并关闭同一服务器的旧连接。
 func (h *Hub) Register(serverID uint64, conn *websocket.Conn) {
 	h.mu.Lock()
 	old := h.conns[serverID]
-	h.conns[serverID] = &agentConn{
-		conn:    conn,
-		pending: make(map[string]struct{}),
-	}
+	h.conns[serverID] = &agentConn{conn: conn}
 	h.mu.Unlock()
 
 	if old != nil {
@@ -46,6 +44,7 @@ func (h *Hub) Register(serverID uint64, conn *websocket.Conn) {
 	}
 }
 
+// Unregister 仅注销当前连接，避免旧连接触发下线。
 func (h *Hub) Unregister(serverID uint64, conn *websocket.Conn) {
 	h.mu.Lock()
 	current := h.conns[serverID]
@@ -60,6 +59,7 @@ func (h *Hub) Unregister(serverID uint64, conn *websocket.Conn) {
 	h.offline(serverID)
 }
 
+// Send 向指定 Agent 串行发送消息并记录最近的命令 ID。
 func (h *Hub) Send(serverID uint64, env protocol.Envelope) error {
 	h.mu.RLock()
 	agent, ok := h.conns[serverID]
@@ -82,11 +82,10 @@ func (h *Hub) Send(serverID uint64, env protocol.Envelope) error {
 	}
 
 	if env.Type == protocol.TypeCommand {
-		agent.pending[env.ID] = struct{}{}
+		agent.lastCommandID = env.ID
 	}
 
 	if err := agent.conn.WriteJSON(env); err != nil {
-		delete(agent.pending, env.ID)
 		_ = agent.conn.Close()
 		return fmt.Errorf("命令发送失败，结果未知: %w", err)
 	}
@@ -94,25 +93,7 @@ func (h *Hub) Send(serverID uint64, env protocol.Envelope) error {
 	return nil
 }
 
-func (h *Hub) Finish(serverID uint64, id string) bool {
-	h.mu.RLock()
-	agent := h.conns[serverID]
-	h.mu.RUnlock()
-
-	if agent == nil {
-		return false
-	}
-
-	agent.mu.Lock()
-	defer agent.mu.Unlock()
-
-	if _, ok := agent.pending[id]; !ok {
-		return false
-	}
-	delete(agent.pending, id)
-	return true
-}
-
+// IsOnline 判断指定服务器的 Agent 是否在线。
 func (h *Hub) IsOnline(serverID uint64) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -121,20 +102,7 @@ func (h *Hub) IsOnline(serverID uint64) bool {
 	return ok
 }
 
-// HasPending Agent 是否有已下发、还没回传结果的命令
-func (h *Hub) HasPending(serverID uint64) bool {
-	h.mu.RLock()
-	agent := h.conns[serverID]
-	h.mu.RUnlock()
-
-	if agent == nil {
-		return false
-	}
-	agent.mu.Lock()
-	defer agent.mu.Unlock()
-	return len(agent.pending) > 0
-}
-
+// Count 统计在线 Agent 数量。
 func (h *Hub) Count() int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -142,6 +110,7 @@ func (h *Hub) Count() int {
 	return len(h.conns)
 }
 
+// Disconnect 主动断开指定 Agent 并通知下线。
 func (h *Hub) Disconnect(serverID uint64) {
 	h.mu.Lock()
 	agent := h.conns[serverID]
@@ -154,25 +123,20 @@ func (h *Hub) Disconnect(serverID uint64) {
 	}
 }
 
+// closeAgent 关闭连接并报告最近一条命令的中断事件。
 func (h *Hub) closeAgent(serverID uint64, agent *agentConn) {
 	agent.mu.Lock()
 	agent.isClosed = true
 	_ = agent.conn.Close()
 
-	ids := make([]string, 0, len(agent.pending))
-	for id := range agent.pending {
-		ids = append(ids, id)
-	}
-	clear(agent.pending)
+	id := agent.lastCommandID
 	agent.mu.Unlock()
-
-	if h.OnInterrupted != nil {
-		for _, id := range ids {
-			h.OnInterrupted(serverID, id)
-		}
+	if id != "" && h.OnInterrupted != nil {
+		h.OnInterrupted(serverID, id)
 	}
 }
 
+// offline 触发服务器下线回调。
 func (h *Hub) offline(serverID uint64) {
 	if h.OnOffline != nil {
 		h.OnOffline(serverID)

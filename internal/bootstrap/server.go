@@ -14,6 +14,7 @@ import (
 	"time"
 )
 
+// RunHTTPServer 启动 HTTP 服务，收到退出信号后限时关闭。
 func RunHTTPServer(cfg config.ServerConfig, handler *gin.Engine) error {
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 

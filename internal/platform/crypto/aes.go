@@ -9,7 +9,6 @@ import (
 	"io"
 )
 
-// Encryptor 对称加解密接口
 type Encryptor interface {
 	Encrypt(plainText string) (string, error)
 	Decrypt(cipherText string) (string, error)
@@ -27,6 +26,7 @@ func NewAESEncryptor(key string) (Encryptor, error) {
 	return &aesGCMEncryptor{key: k}, nil
 }
 
+// Encrypt 使用随机 nonce 执行 AES-GCM 加密，结果编码为十六进制。
 func (e *aesGCMEncryptor) Encrypt(plainText string) (string, error) {
 	block, err := aes.NewCipher(e.key)
 	if err != nil {
@@ -47,6 +47,7 @@ func (e *aesGCMEncryptor) Encrypt(plainText string) (string, error) {
 	return hex.EncodeToString(ciphertext), nil
 }
 
+// Decrypt 解码并验证 AES-GCM 密文，返回明文。
 func (e *aesGCMEncryptor) Decrypt(cipherHex string) (string, error) {
 	data, err := hex.DecodeString(cipherHex)
 	if err != nil {

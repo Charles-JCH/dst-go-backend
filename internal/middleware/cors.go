@@ -6,7 +6,7 @@ import (
 	"net/http"
 )
 
-// CORS 跨域中间件
+// CORS 按来源白名单处理跨域请求和预检请求。
 func CORS(allowedOrigins []string) gin.HandlerFunc {
 	allowed := make(map[string]struct{}, len(allowedOrigins))
 	for _, origin := range allowedOrigins {

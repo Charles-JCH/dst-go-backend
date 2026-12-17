@@ -12,13 +12,13 @@ type Config struct {
 	Server  ServerConfig  `mapstructure:"server"`
 	Log     LogConfig     `mapstructure:"log"`
 	SQLite  SQLiteConfig  `mapstructure:"sqlite"`
-	MySQL   MySQLConfig   `mapstructure:"mysql"` // 预留，迁移到 MySQL 时使用
 	Redis   RedisConfig   `mapstructure:"redis"`
 	JWT     JWTConfig     `mapstructure:"jwt"`
 	Captcha CaptchaConfig `mapstructure:"captcha"`
 	SMS     SMSConfig     `mapstructure:"sms"`
 	Crypto  CryptoConfig  `mapstructure:"crypto"`
 	Agent   AgentConfig   `mapstructure:"agent"`
+	Steam   SteamConfig   `mapstructure:"steam"`
 }
 
 type AppConfig struct {
@@ -46,19 +46,6 @@ type LogConfig struct {
 	MaxBackups        int    `mapstructure:"max_backups"`
 	MaxAge            int    `mapstructure:"max_age"`
 	IsCompressEnabled bool   `mapstructure:"compress"`
-}
-
-type MySQLConfig struct {
-	Host            string        `mapstructure:"host"`
-	Port            int           `mapstructure:"port"`
-	User            string        `mapstructure:"user"`
-	Password        string        `mapstructure:"password"`
-	Database        string        `mapstructure:"database"`
-	MaxOpenConns    int           `mapstructure:"max_open_conns"`
-	MaxIdleConns    int           `mapstructure:"max_idle_conns"`
-	ConnMaxLifetime time.Duration `mapstructure:"conn_max_lifetime"`
-	ConnMaxIdleTime time.Duration `mapstructure:"conn_max_idle_time"`
-	LogLevel        string        `mapstructure:"log_level"`
 }
 
 type SQLiteConfig struct {
@@ -130,23 +117,26 @@ type AgentConfig struct {
 	OnlineTimeout time.Duration `mapstructure:"online_timeout"`
 }
 
-// Load 读取并解析配置文件
+type SteamConfig struct {
+	APIKey  string        `mapstructure:"api_key"`
+	BaseURL string        `mapstructure:"base_url"`
+	Timeout time.Duration `mapstructure:"timeout"`
+}
+
+// Load 加载平台配置并应用环境变量覆盖项。
 func Load(configPath string) (*Config, error) {
 	v := viper.New()
 	v.SetConfigFile(configPath)
 	v.SetConfigType("yaml")
 
-	// 支持环境变量覆盖
 	v.SetEnvPrefix("APP")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
 
-	// 读取配置文件
 	if err := v.ReadInConfig(); err != nil {
 		return nil, fmt.Errorf("配置文件读取失败: %w", err)
 	}
 
-	// 反序列化
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("配置文件解析失败: %w", err)

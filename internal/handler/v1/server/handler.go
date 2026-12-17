@@ -18,8 +18,7 @@ func NewHandler(serverService server.Service, deployService gamedeploy.Service) 
 	return &Handler{serverService: serverService, deployService: deployService}
 }
 
-// Create 创建服务器
-// [POST] /api/v1/server
+// Create 添加服务器并返回服务器信息。
 func (h *Handler) Create(c *gin.Context) {
 	var req request.CreateServerReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -27,7 +26,7 @@ func (h *Handler) Create(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.serverService.Create(c.Request.Context(), c.GetUint64("userID"), &req)
+	resp, err := h.serverService.Create(c.Request.Context(), handler.UserID(c), &req)
 	if err != nil {
 		result.Fail(c, err)
 		return
@@ -35,15 +34,14 @@ func (h *Handler) Create(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// GetByID 查看服务器
-// [GET] /api/v1/server/:id
+// GetByID 获取当前用户的服务器详情。
 func (h *Handler) GetByID(c *gin.Context) {
 	serverID, ok := handler.PathID(c, "服务器ID")
 	if !ok {
 		return
 	}
 
-	resp, err := h.serverService.GetByID(c.Request.Context(), c.GetUint64("userID"), serverID)
+	resp, err := h.serverService.GetByID(c.Request.Context(), handler.UserID(c), serverID)
 	if err != nil {
 		result.Fail(c, err)
 		return
@@ -51,8 +49,7 @@ func (h *Handler) GetByID(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// List 分页查询
-// [GET] /api/v1/server?page=1&pageSize=20
+// List 分页查询当前用户的服务器。
 func (h *Handler) List(c *gin.Context) {
 	var req request.ListServerReq
 	if err := c.ShouldBindQuery(&req); err != nil {
@@ -60,7 +57,7 @@ func (h *Handler) List(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.serverService.List(c.Request.Context(), c.GetUint64("userID"), &req)
+	resp, err := h.serverService.List(c.Request.Context(), handler.UserID(c), &req)
 	if err != nil {
 		result.Fail(c, err)
 		return
@@ -68,8 +65,7 @@ func (h *Handler) List(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// Update 修改服务器名称和 SSH 密码
-// [PUT] /api/v1/server/:id
+// Update 修改服务器名称或 SSH 密码。
 func (h *Handler) Update(c *gin.Context) {
 	serverID, ok := handler.PathID(c, "服务器ID")
 	if !ok {
@@ -82,37 +78,35 @@ func (h *Handler) Update(c *gin.Context) {
 		return
 	}
 
-	if err := h.serverService.Update(c.Request.Context(), c.GetUint64("userID"), serverID, &req); err != nil {
+	if err := h.serverService.Update(c.Request.Context(), handler.UserID(c), serverID, &req); err != nil {
 		result.Fail(c, err)
 		return
 	}
 	result.Success(c, nil)
 }
 
-// Delete 删除服务器
-// [DELETE] /api/v1/server/:id
+// Delete 删除当前用户的服务器记录。
 func (h *Handler) Delete(c *gin.Context) {
 	serverID, ok := handler.PathID(c, "服务器ID")
 	if !ok {
 		return
 	}
 
-	if err := h.serverService.Delete(c.Request.Context(), c.GetUint64("userID"), serverID); err != nil {
+	if err := h.serverService.Delete(c.Request.Context(), handler.UserID(c), serverID); err != nil {
 		result.Fail(c, err)
 		return
 	}
 	result.Success(c, nil)
 }
 
-// InstallAgent 重新安装 Agent
-// [POST] /api/v1/server/:id/agent/install
+// InstallAgent 提交 Agent 安装或升级任务。
 func (h *Handler) InstallAgent(c *gin.Context) {
 	serverID, ok := handler.PathID(c, "服务器ID")
 	if !ok {
 		return
 	}
 
-	resp, err := h.serverService.InstallAgent(c.Request.Context(), c.GetUint64("userID"), serverID)
+	resp, err := h.serverService.InstallAgent(c.Request.Context(), handler.UserID(c), serverID)
 	if err != nil {
 		result.Fail(c, err)
 		return
@@ -120,15 +114,14 @@ func (h *Handler) InstallAgent(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// ListMetrics 最近 1 小时的资源使用情况
-// [GET] /api/v1/server/:id/metrics
+// ListMetrics 查询服务器的历史资源采样。
 func (h *Handler) ListMetrics(c *gin.Context) {
 	serverID, ok := handler.PathID(c, "服务器ID")
 	if !ok {
 		return
 	}
 
-	resp, err := h.serverService.ListMetrics(c.Request.Context(), c.GetUint64("userID"), serverID)
+	resp, err := h.serverService.ListMetrics(c.Request.Context(), handler.UserID(c), serverID)
 	if err != nil {
 		result.Fail(c, err)
 		return
@@ -136,8 +129,7 @@ func (h *Handler) ListMetrics(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// DeployGame 部署游戏环境，返回部署任务
-// [POST] /api/v1/server/:id/deploy
+// DeployGame 提交游戏环境部署任务。
 func (h *Handler) DeployGame(c *gin.Context) {
 	serverID, ok := handler.PathID(c, "服务器ID")
 	if !ok {
@@ -149,7 +141,7 @@ func (h *Handler) DeployGame(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.deployService.Deploy(c.Request.Context(), c.GetUint64("userID"), serverID, &req)
+	resp, err := h.deployService.Deploy(c.Request.Context(), handler.UserID(c), serverID, &req)
 	if err != nil {
 		result.Fail(c, err)
 		return
@@ -157,8 +149,7 @@ func (h *Handler) DeployGame(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// UpdateGame 检查并更新游戏服务端，返回更新任务
-// [POST] /api/v1/server/:id/game/update
+// UpdateGame 提交游戏服务端更新检查任务。
 func (h *Handler) UpdateGame(c *gin.Context) {
 	serverID, ok := handler.PathID(c, "服务器ID")
 	if !ok {
@@ -170,7 +161,7 @@ func (h *Handler) UpdateGame(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.deployService.Update(c.Request.Context(), c.GetUint64("userID"), serverID, &req)
+	resp, err := h.deployService.Update(c.Request.Context(), handler.UserID(c), serverID, &req)
 	if err != nil {
 		result.Fail(c, err)
 		return

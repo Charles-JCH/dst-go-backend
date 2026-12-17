@@ -24,18 +24,6 @@ log:
   max_age: 7           # 最多保留天数
   compress: true       # 是否压缩旧日志
 
-mysql:
-  host: "127.0.0.1"
-  port: 3306
-  user: root
-  password: 123456
-  database: game_panel
-  max_open_conns: 100
-  max_idle_conns: 10
-  conn_max_lifetime: "1h"
-  conn_max_idle_time: "30m"
-  log_level: "info"  # silent | error | warn | info
-
 sqlite:
   db_path: "storage/data/app.db"
   max_open_conns: 10
@@ -91,3 +79,8 @@ agent:
   script_path: "scripts/dst.sh"   # 安装时上传到用户服务器的 dst 脚本
   ws_url: "ws://43.155.211.217:8080/api/v1/agent/ws"  # 用户服务器连接平台的地址，部署时改成公网可访问的地址
   online_timeout: "60s"           # 启动 Agent 后等待其连上平台的时间
+
+steam:
+  api_key: ""  # 创意工坊搜索需要，登录 Steam 后在 https://steamcommunity.com/dev/apikey 申请；不填则无法搜索模组
+  base_url: "https://api.steampowered.com"  # 访问不稳定时可换成自己的代理地址
+  timeout: "10s"

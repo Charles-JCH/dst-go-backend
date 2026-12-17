@@ -9,12 +9,11 @@ type TraceHandler struct {
 	slog.Handler
 }
 
-// NewTraceHandler 创建包装后的 TraceHandler
 func NewTraceHandler(handler slog.Handler) slog.Handler {
 	return &TraceHandler{Handler: handler}
 }
 
-// Handle 拦截日志记录并追加 traceID
+// Handle 为日志记录附加上下文中的追踪 ID。
 func (h *TraceHandler) Handle(ctx context.Context, r slog.Record) error {
 	if traceID := GetTraceID(ctx); traceID != "" {
 		r.AddAttrs(slog.String("traceID", traceID))
@@ -22,12 +21,12 @@ func (h *TraceHandler) Handle(ctx context.Context, r slog.Record) error {
 	return h.Handler.Handle(ctx, r)
 }
 
-// WithAttrs 保证链式调用时包装不丢失
+// WithAttrs 为日志器绑定字段并保留追踪功能。
 func (h *TraceHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return &TraceHandler{Handler: h.Handler.WithAttrs(attrs)}
 }
 
-// WithGroup 保证分组链式调用时包装不丢失
+// WithGroup 为日志器设置字段分组并保留追踪功能。
 func (h *TraceHandler) WithGroup(name string) slog.Handler {
 	return &TraceHandler{Handler: h.Handler.WithGroup(name)}
 }

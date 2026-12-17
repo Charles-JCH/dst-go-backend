@@ -17,25 +17,34 @@ import (
 type LogFunc func(line string)
 
 type Executor struct {
-	cfg ExecutorConfig
-	mu  sync.Mutex
+	cfg       ExecutorConfig
+	mu        sync.Mutex
+	currentID string
 }
 
 func NewExecutor(cfg ExecutorConfig) *Executor {
 	return &Executor{cfg: cfg}
 }
 
-// Acquire 占用执行器，已有命令在执行时返回 false；脚本一次只跑一条命令
-func (e *Executor) Acquire() bool {
-	return e.mu.TryLock()
+// Acquire 尝试占用执行器，区分重复命令和其他命令占用。
+func (e *Executor) Acquire(id string) (isAcquired, isDuplicate bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.currentID != "" {
+		return false, e.currentID == id
+	}
+	e.currentID = id
+	return true, false
 }
 
-// Release 释放执行器，与 Acquire 成对调用
+// Release 释放当前命令占用的执行器。
 func (e *Executor) Release() {
+	e.mu.Lock()
+	e.currentID = ""
 	e.mu.Unlock()
 }
 
-// Execute 执行一条命令，调用方需先 Acquire
+// Execute 限时执行已获准的命令并返回结果。
 func (e *Executor) Execute(ctx context.Context, payload protocol.CmdPayload, onLog LogFunc) *protocol.Result {
 	failed := func(msg string) *protocol.Result {
 		return &protocol.Result{Action: payload.Action, Slot: payload.Slot, ExitCode: -1, Error: msg}
@@ -56,16 +65,14 @@ func (e *Executor) Execute(ctx context.Context, payload protocol.CmdPayload, onL
 		return failed(err.Error())
 	}
 
-	// stdout 和 stderr 合并到同一个管道，日志行的先后顺序与脚本输出一致
 	pr, pw := io.Pipe()
 	cmd := exec.CommandContext(ctx, e.cfg.ScriptPath, args...)
 	cmd.Stdout, cmd.Stderr = pw, pw
-	// 脚本版本由平台统一推送，关闭脚本自更新；科雷令牌走环境变量，不出现在进程参数里
 	cmd.Env = append(os.Environ(), "DST_NO_AUTO_UPDATE=1")
 	if payload.Action == protocol.ActionInit {
 		cmd.Env = append(cmd.Env, "DST_TOKEN="+payload.ClusterToken)
 	}
-	killWithChildren(cmd) // 超时时连同子进程一起结束
+	killWithChildren(cmd)
 	cmd.WaitDelay = 5 * time.Second
 
 	logsDone := make(chan struct{})
@@ -104,17 +111,22 @@ func (e *Executor) Execute(ctx context.Context, payload protocol.CmdPayload, onL
 	return result
 }
 
+// buildArgs 按操作白名单生成脚本参数并校验槽位。
 func (e *Executor) buildArgs(payload protocol.CmdPayload) ([]string, error) {
 	switch payload.Action {
 	case protocol.ActionDeploy, protocol.ActionUpdate:
 		return []string{payload.Action}, nil
 	case protocol.ActionInit, protocol.ActionStart, protocol.ActionStop, protocol.ActionDelete, protocol.ActionStatus:
+		if payload.Slot < 1 || payload.Slot > maxSlot {
+			return nil, fmt.Errorf("存档槽位不合法 slot=%d", payload.Slot)
+		}
 		return []string{payload.Action, strconv.Itoa(payload.Slot)}, nil
 	default:
 		return nil, fmt.Errorf("不支持操作 action=%s", payload.Action)
 	}
 }
 
+// readOutput 逐行转发脚本输出和读取错误。
 func (e *Executor) readOutput(r io.Reader, onLog LogFunc) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)

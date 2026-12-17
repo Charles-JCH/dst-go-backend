@@ -25,30 +25,35 @@ func NewGormLogger(logLevel string, slowThreshold time.Duration, isRecordNotFoun
 	}
 }
 
+// LogMode 返回使用指定日志级别的 GORM 日志器副本。
 func (l *GormLogger) LogMode(level logger.LogLevel) logger.Interface {
 	newLogger := *l
 	newLogger.LogLevel = level
 	return &newLogger
 }
 
+// Info 按配置输出 GORM 普通日志。
 func (l *GormLogger) Info(ctx context.Context, msg string, data ...interface{}) {
 	if l.LogLevel >= logger.Info {
 		slog.InfoContext(ctx, fmt.Sprintf(msg, data...))
 	}
 }
 
+// Warn 按配置输出 GORM 警告日志。
 func (l *GormLogger) Warn(ctx context.Context, msg string, data ...interface{}) {
 	if l.LogLevel >= logger.Warn {
 		slog.WarnContext(ctx, fmt.Sprintf(msg, data...))
 	}
 }
 
+// Error 按配置输出 GORM 错误日志。
 func (l *GormLogger) Error(ctx context.Context, msg string, data ...interface{}) {
 	if l.LogLevel >= logger.Error {
 		slog.ErrorContext(ctx, fmt.Sprintf(msg, data...))
 	}
 }
 
+// Trace 按执行结果和耗时分级记录 SQL 日志。
 func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
 	if l.LogLevel <= logger.Silent {
 		return
@@ -95,10 +100,12 @@ func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (stri
 	slog.LogAttrs(ctx, level, message, attrs...)
 }
 
+// ParamsFilter 从 SQL 日志中移除绑定参数。
 func (l *GormLogger) ParamsFilter(_ context.Context, sql string, _ ...interface{}) (string, []interface{}) {
 	return sql, nil
 }
 
+// parseGormLogLevel 将配置值转换为 GORM 日志级别。
 func parseGormLogLevel(level string) logger.LogLevel {
 	switch strings.ToLower(level) {
 	case "silent":
@@ -114,7 +121,7 @@ func parseGormLogLevel(level string) logger.LogLevel {
 	}
 }
 
-// isExpected 业务上预期的错误不记录：唯一约束冲突由 service 转成 409，查无记录按配置忽略
+// isExpected 识别唯一约束冲突和配置为忽略的记录缺失错误。
 func (l *GormLogger) isExpected(err error) bool {
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return true

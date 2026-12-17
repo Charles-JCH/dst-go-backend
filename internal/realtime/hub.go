@@ -3,18 +3,22 @@ package realtime
 import (
 	"github.com/gorilla/websocket"
 	"sync"
+	"time"
 )
 
-// sendBuffer 每个连接待发送事件的缓冲数（部署时日志可能短时间内大量到达），写满说明浏览器处理不过来，直接断开让它重连
 const sendBuffer = 256
 
-// Event 推送给浏览器的消息
+const (
+	pingInterval = 30 * time.Second
+	readTimeout  = 70 * time.Second
+	writeTimeout = 10 * time.Second
+)
+
 type Event struct {
 	Type string `json:"type"`
 	Data any    `json:"data"`
 }
 
-// Hub 按用户管理浏览器连接，同一用户可以同时打开多个页面
 type Hub struct {
 	mu      sync.RWMutex
 	clients map[uint64]map[*client]struct{}
@@ -31,7 +35,7 @@ func NewHub() *Hub {
 	return &Hub{clients: make(map[uint64]map[*client]struct{})}
 }
 
-// Publish 向用户的所有连接推送事件，不阻塞调用方
+// Publish 向用户的所有连接推送事件，发送队列满时断开慢连接。
 func (h *Hub) Publish(userID uint64, eventType string, data any) {
 	event := Event{Type: eventType, Data: data}
 
@@ -46,6 +50,18 @@ func (h *Hub) Publish(userID uint64, eventType string, data any) {
 	}
 }
 
+// Serve 管理已认证浏览器连接的消息收发和清理。
+func (h *Hub) Serve(userID uint64, conn *websocket.Conn) {
+	cl := newClient(conn)
+	h.register(userID, cl)
+	defer h.unregister(userID, cl)
+	defer cl.close()
+
+	go writeLoop(cl)
+	readLoop(cl)
+}
+
+// register 注册连接并确保 ready 事件最先入队。
 func (h *Hub) register(userID uint64, c *client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -54,8 +70,10 @@ func (h *Hub) register(userID uint64, c *client) {
 		h.clients[userID] = make(map[*client]struct{})
 	}
 	h.clients[userID][c] = struct{}{}
+	c.send <- Event{Type: "ready"}
 }
 
+// unregister 移除浏览器连接并清理空的用户连接组。
 func (h *Hub) unregister(userID uint64, c *client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -70,10 +88,46 @@ func newClient(conn *websocket.Conn) *client {
 	return &client{conn: conn, send: make(chan Event, sendBuffer), done: make(chan struct{})}
 }
 
-// close 关闭连接并通知写协程退出，可重复调用
+// close 关闭连接并通知写协程退出，允许重复调用。
 func (c *client) close() {
 	c.closeOnce.Do(func() {
 		close(c.done)
 		_ = c.conn.Close()
 	})
+}
+
+// writeLoop 串行发送实时事件和心跳，避免并发写入。
+func writeLoop(cl *client) {
+	ticker := time.NewTicker(pingInterval)
+	defer ticker.Stop()
+	defer cl.close()
+
+	for {
+		select {
+		case <-cl.done:
+			return
+		case event := <-cl.send:
+			_ = cl.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+			if err := cl.conn.WriteJSON(event); err != nil {
+				return
+			}
+		case <-ticker.C:
+			if err := cl.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeTimeout)); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// readLoop 处理心跳响应并检测浏览器断线。
+func readLoop(cl *client) {
+	_ = cl.conn.SetReadDeadline(time.Now().Add(readTimeout))
+	cl.conn.SetPongHandler(func(string) error {
+		return cl.conn.SetReadDeadline(time.Now().Add(readTimeout))
+	})
+	for {
+		if _, _, err := cl.conn.ReadMessage(); err != nil {
+			return
+		}
+	}
 }

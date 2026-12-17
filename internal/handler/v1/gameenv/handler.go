@@ -14,8 +14,7 @@ func NewHandler(gameEnvService gameenv.Service) *Handler {
 	return &Handler{gameEnvService: gameEnvService}
 }
 
-// List 查询可部署的游戏环境
-// [GET] /api/v1/game-env
+// List 返回可部署的游戏环境。
 func (h *Handler) List(c *gin.Context) {
 	list, err := h.gameEnvService.List(c.Request.Context())
 	if err != nil {

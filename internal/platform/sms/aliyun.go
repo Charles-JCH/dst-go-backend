@@ -40,13 +40,12 @@ func NewAliyunSMSClient(cfg Config) (Client, error) {
 	}, nil
 }
 
-// SendSMS 发送短信验证码
+// SendSMS 通过阿里云发送验证码，禁用自动重试以免重复发送。
 func (c *aliyunClient) SendSMS(ctx context.Context, phone string, code string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	// 参数名 code 对应短信模板中的 ${code}。
 	templateParam, err := json.Marshal(map[string]string{"code": code})
 	if err != nil {
 		return fmt.Errorf("短信模板参数序列化失败: %w", err)
@@ -63,7 +62,6 @@ func (c *aliyunClient) SendSMS(ctx context.Context, phone string, code string) e
 		ConnectTimeout: dara.Int(3000),
 		ReadTimeout:    dara.Int(5000),
 
-		// 发送接口不具备幂等性，禁止自动重试，避免重复发送。
 		Autoretry: dara.Bool(false),
 	}
 

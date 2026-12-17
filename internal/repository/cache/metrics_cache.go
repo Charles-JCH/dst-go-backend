@@ -11,17 +11,13 @@ import (
 )
 
 const (
-	// serverMetricsPrefix 每台服务器一个有序集合，score 为采样时间（毫秒），member 为 JSON
 	serverMetricsPrefix = "server_metrics:"
-	// MetricsRetention 资源使用情况保留时长，更早的采样点写入时删除
-	MetricsRetention = time.Hour
+	MetricsRetention    = time.Hour
 )
 
 type MetricsCache interface {
 	Add(ctx context.Context, serverID uint64, metrics entity.ServerMetrics) error
-	// List 按时间升序返回 since 之后的采样点
 	List(ctx context.Context, serverID uint64, since time.Time) ([]entity.ServerMetrics, error)
-	// Latest 返回每台服务器最近一个采样点，没有数据的服务器不在结果中
 	Latest(ctx context.Context, serverIDs []uint64) (map[uint64]entity.ServerMetrics, error)
 	Delete(ctx context.Context, serverID uint64) error
 }
@@ -34,7 +30,7 @@ func NewMetricsCache(client *redis.Client) MetricsCache {
 	return &metricsCache{client: client}
 }
 
-// Add 写入一个采样点，同时删除超过保留时长的点；停止上报的服务器整个 key 随过期时间删除
+// Add 按采样时间写入资源用量并清理过期记录。
 func (c *metricsCache) Add(ctx context.Context, serverID uint64, metrics entity.ServerMetrics) error {
 	data, err := json.Marshal(metrics)
 	if err != nil {
@@ -51,6 +47,7 @@ func (c *metricsCache) Add(ctx context.Context, serverID uint64, metrics entity.
 	return err
 }
 
+// List 按时间升序查询指定时间以来的资源采样。
 func (c *metricsCache) List(ctx context.Context, serverID uint64, since time.Time) ([]entity.ServerMetrics, error) {
 	members, err := c.client.ZRangeByScore(ctx, metricsKey(serverID), &redis.ZRangeBy{
 		Min: strconv.FormatInt(since.UnixMilli(), 10),
@@ -63,13 +60,14 @@ func (c *metricsCache) List(ctx context.Context, serverID uint64, since time.Tim
 	for _, member := range members {
 		var m entity.ServerMetrics
 		if err := json.Unmarshal([]byte(member), &m); err != nil {
-			continue // 格式不对的点直接跳过
+			continue
 		}
 		list = append(list, m)
 	}
 	return list, nil
 }
 
+// Latest 批量读取服务器最新采样，跳过无数据的服务器。
 func (c *metricsCache) Latest(ctx context.Context, serverIDs []uint64) (map[uint64]entity.ServerMetrics, error) {
 	result := make(map[uint64]entity.ServerMetrics, len(serverIDs))
 	if len(serverIDs) == 0 {
@@ -99,10 +97,12 @@ func (c *metricsCache) Latest(ctx context.Context, serverIDs []uint64) (map[uint
 	return result, nil
 }
 
+// Delete 删除指定服务器的全部资源采样。
 func (c *metricsCache) Delete(ctx context.Context, serverID uint64) error {
 	return c.client.Del(ctx, metricsKey(serverID)).Err()
 }
 
+// metricsKey 生成服务器资源采样的缓存键。
 func metricsKey(serverID uint64) string {
 	return serverMetricsPrefix + strconv.FormatUint(serverID, 10)
 }

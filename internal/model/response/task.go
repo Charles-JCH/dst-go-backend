@@ -27,6 +27,14 @@ type TaskListResp struct {
 	PageSize int        `json:"pageSize"`
 }
 
+type TaskLogResp struct {
+	ID        uint64    `json:"id"`
+	TaskID    uint64    `json:"taskID"`
+	Content   string    `json:"content"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// ToTaskResp 组装任务状态、执行进度和起止时间。
 func ToTaskResp(task *entity.Task) *TaskResp {
 	return &TaskResp{
 		ID:           task.ID,
@@ -44,13 +52,7 @@ func ToTaskResp(task *entity.Task) *TaskResp {
 	}
 }
 
-type TaskLogResp struct {
-	ID        uint64    `json:"id"`
-	TaskID    uint64    `json:"taskID"`
-	Content   string    `json:"content"`
-	CreatedAt time.Time `json:"createdAt"`
-}
-
+// ToTaskLogResp 组装单条任务日志响应。
 func ToTaskLogResp(log *entity.TaskLog) *TaskLogResp {
 	return &TaskLogResp{
 		ID:        log.ID,

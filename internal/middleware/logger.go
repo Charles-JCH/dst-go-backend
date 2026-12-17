@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Logger HTTP 请求访问日志中间件
+// Logger 按响应状态码分级记录请求和耗时。
 func Logger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		startTime := time.Now()
@@ -16,14 +16,12 @@ func Logger() gin.HandlerFunc {
 
 		c.Next()
 
-		// 组装请求参数
 		cost := time.Since(startTime)
 		status := c.Writer.Status()
 		method := c.Request.Method
 		clientIP := c.ClientIP()
 		ctx := c.Request.Context()
 
-		// 构造日志输出字段
 		attrs := []slog.Attr{
 			slog.Int("status", status),
 			slog.Float64("durationMs", float64(cost)/float64(time.Millisecond)),
@@ -37,7 +35,6 @@ func Logger() gin.HandlerFunc {
 			attrs = append(attrs, slog.String("error", c.Errors.String()))
 		}
 
-		// 根据 HTTP 状态码分级输出日志
 		switch {
 		case status >= http.StatusInternalServerError:
 			slog.LogAttrs(ctx, slog.LevelError, "http 请求", attrs...)

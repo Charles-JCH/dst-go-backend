@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-// killWithChildren 让脚本及其启动的所有子进程属于同一个进程组，取消（超时）时整组结束
+// killWithChildren 为脚本建立独立进程组，取消时终止整组进程。
 func killWithChildren(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {

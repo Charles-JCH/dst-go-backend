@@ -16,8 +16,7 @@ func NewHandler(taskService task.Service) *Handler {
 	return &Handler{taskService: taskService}
 }
 
-// List 分页查询
-// [GET] /api/v1/tasks
+// List 按筛选条件分页查询任务。
 func (h *Handler) List(c *gin.Context) {
 	var req request.ListTaskReq
 	if err := c.ShouldBindQuery(&req); err != nil {
@@ -25,7 +24,7 @@ func (h *Handler) List(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.taskService.List(c.Request.Context(), c.GetUint64("userID"), &req)
+	resp, err := h.taskService.List(c.Request.Context(), handler.UserID(c), &req)
 	if err != nil {
 		result.Fail(c, err)
 		return
@@ -34,15 +33,14 @@ func (h *Handler) List(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// GetByID 查询任务详情
-// GET /api/v1/tasks/:id
+// GetByID 获取当前用户的任务详情。
 func (h *Handler) GetByID(c *gin.Context) {
 	taskID, ok := handler.PathID(c, "任务ID")
 	if !ok {
 		return
 	}
 
-	resp, err := h.taskService.GetByID(c.Request.Context(), c.GetUint64("userID"), taskID)
+	resp, err := h.taskService.GetByID(c.Request.Context(), handler.UserID(c), taskID)
 	if err != nil {
 		result.Fail(c, err)
 		return
@@ -51,10 +49,14 @@ func (h *Handler) GetByID(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// ListActive 查询进行中的任务
-// [GET] /api/v1/tasks/active
+// ListActive 按游标查询待执行和执行中的任务。
 func (h *Handler) ListActive(c *gin.Context) {
-	resp, err := h.taskService.ListActive(c.Request.Context(), c.GetUint64("userID"))
+	var req request.ListActiveTaskReq
+	if err := c.ShouldBindQuery(&req); err != nil {
+		result.FailWithMsg(c, 400, "查询参数无效")
+		return
+	}
+	resp, err := h.taskService.ListActive(c.Request.Context(), handler.UserID(c), req.BeforeID)
 	if err != nil {
 		result.Fail(c, err)
 		return
@@ -62,8 +64,7 @@ func (h *Handler) ListActive(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// ListLogs 查询任务日志
-// [GET] /api/v1/tasks/:id/logs?afterID=0&limit=500
+// ListLogs 按日志 ID 分批读取任务输出。
 func (h *Handler) ListLogs(c *gin.Context) {
 	taskID, ok := handler.PathID(c, "任务ID")
 	if !ok {
@@ -75,7 +76,7 @@ func (h *Handler) ListLogs(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.taskService.ListLogs(c.Request.Context(), c.GetUint64("userID"), taskID, &req)
+	resp, err := h.taskService.ListLogs(c.Request.Context(), handler.UserID(c), taskID, &req)
 	if err != nil {
 		result.Fail(c, err)
 		return

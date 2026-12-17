@@ -8,17 +8,6 @@ import (
 	"time"
 )
 
-type SMSLimitReason int
-
-const (
-	SMSLimitAllowed SMSLimitReason = iota
-	SMSLimitIPMinute
-	SMSLimitPhoneMinute
-	SMSLimitIPDay
-	SMSLimitPhoneDay
-)
-
-// 四个 Key 依次对应：IP分钟、手机号分钟、IP当天、手机号当天
 var reserveSMSLua = redis.NewScript(`
 local serverTime = redis.call('TIME')
 local now = tonumber(serverTime[1]) * 1000 + math.floor(tonumber(serverTime[2]) / 1000)
@@ -54,13 +43,22 @@ end
 return 0
 `)
 
-// 退还本次预占
 var releaseSMSLua = redis.NewScript(`
 for i = 1, #KEYS do
 	redis.call('ZREM', KEYS[i], ARGV[1])
 end
 return 1
 `)
+
+type SMSLimitReason int
+
+const (
+	SMSLimitAllowed SMSLimitReason = iota
+	SMSLimitIPMinute
+	SMSLimitPhoneMinute
+	SMSLimitIPDay
+	SMSLimitPhoneDay
+)
 
 type SMSLimit interface {
 	Reserve(ctx context.Context, ip, phone string, policy SMSLimitPolicy) (*SMSReservation, SMSLimitReason, error)
@@ -87,6 +85,7 @@ func NewSMSLimit(client *redis.Client) SMSLimit {
 	return &smsLimit{client: client}
 }
 
+// Reserve 原子预占 IP 和手机号的分钟及当日额度，按北京时间划分日期。
 func (l *smsLimit) Reserve(ctx context.Context, ip, phone string, policy SMSLimitPolicy) (*SMSReservation, SMSLimitReason, error) {
 	if policy.IPMinute <= 0 || policy.PhoneMinute <= 0 ||
 		policy.IPDay <= 0 || policy.PhoneDay <= 0 {
@@ -121,6 +120,7 @@ func (l *smsLimit) Reserve(ctx context.Context, ip, phone string, policy SMSLimi
 	return &SMSReservation{id: id, keys: keys}, SMSLimitAllowed, nil
 }
 
+// Release 按预占标识退还本次短信额度。
 func (l *smsLimit) Release(ctx context.Context, reservation *SMSReservation) error {
 	if reservation == nil {
 		return nil

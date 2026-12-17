@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"game-panel/internal/agentmanager"
 	"game-panel/internal/config"
+	agenthandler "game-panel/internal/handler/v1/agent"
 	authhandler "game-panel/internal/handler/v1/auth"
 	dsthandler "game-panel/internal/handler/v1/dst"
 	gameenvhandler "game-panel/internal/handler/v1/gameenv"
+	realtimehandler "game-panel/internal/handler/v1/realtime"
 	serverhandler "game-panel/internal/handler/v1/server"
+	servermodhandler "game-panel/internal/handler/v1/servermod"
 	taskhandler "game-panel/internal/handler/v1/task"
 	"game-panel/internal/platform/captcha"
 	"game-panel/internal/platform/crypto"
@@ -16,15 +19,18 @@ import (
 	"game-panel/internal/platform/redis"
 	"game-panel/internal/platform/sms"
 	"game-panel/internal/platform/ssh"
+	"game-panel/internal/platform/steam"
 	"game-panel/internal/realtime"
 	"game-panel/internal/repository"
 	"game-panel/internal/repository/cache"
 	dstrepo "game-panel/internal/repository/dst"
 	gameenvrepo "game-panel/internal/repository/gameenv"
 	serverrepo "game-panel/internal/repository/server"
+	servermodrepo "game-panel/internal/repository/servermod"
 	taskrepo "game-panel/internal/repository/task"
 	"game-panel/internal/repository/user"
 	"game-panel/internal/router"
+	"game-panel/internal/service/agentauth"
 	"game-panel/internal/service/agentcommand"
 	"game-panel/internal/service/agentevent"
 	"game-panel/internal/service/agentinstall"
@@ -34,31 +40,29 @@ import (
 	gamedeployservice "game-panel/internal/service/gamedeploy"
 	gameenvservice "game-panel/internal/service/gameenv"
 	serverservice "game-panel/internal/service/server"
+	servermodservice "game-panel/internal/service/servermod"
 	smsservice "game-panel/internal/service/sms"
 	taskservice "game-panel/internal/service/task"
 	"game-panel/internal/validator"
 	"log/slog"
 )
 
+// Run 初始化平台，处理遗留任务并启动 HTTP 服务。
 func Run(configPath string) error {
-	// 初始化配置
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return fmt.Errorf("配置加载失败: %w", err)
 	}
 
-	// 初始化日志
 	if _, err := InitLogger(cfg.Log, cfg.App.Env); err != nil {
 		return err
 	}
 
-	// 初始化 AES 加密组件
 	encryptor, err := crypto.NewAESEncryptor(cfg.Crypto.AESKey)
 	if err != nil {
 		return fmt.Errorf("AES 加密组件初始化失败: %w", err)
 	}
 
-	// 初始化 SQLite
 	sqlite, err := InitSQLite(cfg.SQLite)
 	if err != nil {
 		return err
@@ -73,7 +77,6 @@ func Run(configPath string) error {
 		}
 	}()
 
-	// 初始化 Redis
 	rdb, err := InitRedis(cfg.Redis)
 	if err != nil {
 		return err
@@ -84,7 +87,6 @@ func Run(configPath string) error {
 		}
 	}()
 
-	// 基础组件
 	limiter := redis.NewLimiter(rdb)
 	captchaManager := captcha.NewCaptcha(captcha.Config(cfg.Captcha), rdb)
 	jwtManager := jwt.NewTokenManager(jwt.Config(cfg.JWT))
@@ -92,7 +94,6 @@ func Run(configPath string) error {
 	agentHub := agentmanager.NewHub()
 	realtimeHub := realtime.NewHub()
 
-	// 初始化 SMS
 	var smsClient sms.Client
 	switch cfg.SMS.Provider {
 	case "aliyun":
@@ -106,10 +107,10 @@ func Run(configPath string) error {
 		return fmt.Errorf("不支持短信服务商 provider=%q", cfg.SMS.Provider)
 	}
 
-	// repository
 	userRepo := user.NewRepository(sqlite)
 	gameEnvRepo := gameenvrepo.NewRepository(sqlite)
 	serverRepo := serverrepo.NewRepository(sqlite)
+	serverModRepo := servermodrepo.NewRepository(sqlite)
 	dstRepo := dstrepo.NewRepository(sqlite)
 	taskRepo := taskrepo.NewRepository(sqlite)
 	txManager := repository.NewTransaction(sqlite)
@@ -117,11 +118,12 @@ func Run(configPath string) error {
 	smsCache := cache.NewSMSCache(rdb)
 	smsLimit := cache.NewSMSLimit(rdb)
 	metricsCache := cache.NewMetricsCache(rdb)
+	modCache := cache.NewModCache(rdb)
 
 	agentService := agentmanager.NewService(agentHub)
-	agentCommands := agentcommand.NewService(taskRepo, agentService, realtimeHub)
+	taskService := taskservice.NewService(taskRepo, txManager, realtimeHub)
+	agentCommands := agentcommand.NewService(taskService, agentService)
 
-	// service
 	captchaService := captchaservice.NewService(captchaManager)
 	smsService := smsservice.NewService(captchaManager, smsCache, smsClient, smsLimit, cache.SMSLimitPolicy(cfg.SMS.Limit))
 	authService := authservice.NewService(captchaService, smsService, jwtManager, authCache, userRepo, passwordHasher)
@@ -129,28 +131,26 @@ func Run(configPath string) error {
 	agentInstaller := agentinstall.NewService(
 		agentinstall.Config(cfg.Agent),
 		serverRepo,
-		taskRepo,
+		taskService,
 		encryptor,
 		jwtManager,
 		ssh.NewDialer(),
 		agentService,
-		realtimeHub,
 	)
-	serverService := serverservice.NewService(serverRepo, taskRepo, metricsCache, txManager, encryptor, agentInstaller, agentService)
-	dstService := dstservice.NewService(dstRepo, serverRepo, taskRepo, txManager, encryptor, agentCommands)
-	taskService := taskservice.NewService(taskRepo)
+	serverService := serverservice.NewService(dstRepo, serverRepo, serverModRepo, taskService, metricsCache, txManager, encryptor, agentInstaller, agentService)
+	dstService := dstservice.NewService(dstRepo, serverRepo, serverModRepo, taskService, txManager, agentService, encryptor, agentCommands)
+	serverModService := servermodservice.NewService(serverRepo, serverModRepo, dstRepo, taskService, txManager, steam.NewClient(steam.Config(cfg.Steam)), modCache)
 	deployService := gamedeployservice.NewService(serverRepo, gameEnvRepo, agentCommands)
 
-	// handler
 	authHandler := authhandler.NewHandler(authService, cfg.JWT.RefreshExpire, cfg.Server.IsCookieSecure)
 	gameEnvHandler := gameenvhandler.NewHandler(gameEnvService)
 	serverHandler := serverhandler.NewHandler(serverService, deployService)
+	serverModHandler := servermodhandler.NewHandler(serverModService)
 	dstHandler := dsthandler.NewHandler(dstService)
 	taskHandler := taskhandler.NewHandler(taskService)
-	realtimeHandler := realtime.NewHandler(realtimeHub, authService, cfg.Server.AllowedOrigins)
+	realtimeHandler := realtimehandler.NewHandler(realtimeHub, authService, cfg.Server.AllowedOrigins)
 
-	// agent
-	agentAuth := agentmanager.NewAuth(jwtManager, serverRepo)
+	agentAuth := agentauth.NewService(jwtManager, serverRepo)
 	agentEvents := agentevent.NewService(serverRepo, metricsCache, realtimeHub)
 	agentService.OnAck = agentCommands.OnAck
 	agentService.OnLog = agentCommands.OnLog
@@ -160,34 +160,29 @@ func Run(configPath string) error {
 	agentService.OnMetrics = agentEvents.OnMetrics
 	agentService.OnOnline = agentEvents.OnOnline
 	agentService.OnOffline = agentEvents.OnOffline
-	agentHandler := agentmanager.NewHandler(agentHub, agentAuth, agentService)
+	agentService.OnDisconnected = agentEvents.OnDisconnected
+	agentHandler := agenthandler.NewHandler(agentAuth, agentService)
 
-	// 注册参数校验规则
 	if err := validator.Register(); err != nil {
 		return fmt.Errorf("参数校验规则注册失败: %w", err)
 	}
 
-	// 注册路由
 	engine, err := router.InitRouter(cfg.Server, limiter, authService, router.Handlers{
-		Auth:     authHandler,
-		GameEnv:  gameEnvHandler,
-		Server:   serverHandler,
-		Dst:      dstHandler,
-		Task:     taskHandler,
-		Agent:    agentHandler,
-		Realtime: realtimeHandler,
+		Auth:      authHandler,
+		GameEnv:   gameEnvHandler,
+		Server:    serverHandler,
+		ServerMod: serverModHandler,
+		Dst:       dstHandler,
+		Task:      taskHandler,
+		Agent:     agentHandler,
+		Realtime:  realtimeHandler,
 	})
 	if err != nil {
 		return err
 	}
 
-	// 处理上次运行时中断和未执行的 Agent 安装任务
-	if err := agentInstaller.Recover(context.Background()); err != nil {
-		return fmt.Errorf("Agent 安装任务恢复失败: %w", err)
-	}
-	// 处理上次运行时未下发的 Agent 命令任务（执行中的已在上一步标记失败）
-	if err := agentCommands.Recover(context.Background()); err != nil {
-		return fmt.Errorf("Agent 命令任务恢复失败: %w", err)
+	if err := taskService.Recover(context.Background(), agentInstaller.Enqueue); err != nil {
+		return fmt.Errorf("任务恢复失败: %w", err)
 	}
 
 	return RunHTTPServer(cfg.Server, engine)

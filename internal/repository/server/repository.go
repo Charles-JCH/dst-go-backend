@@ -17,9 +17,8 @@ type Repository interface {
 	Update(ctx context.Context, userID uint64, serverID uint64, fields UpdateFields) error
 	Delete(ctx context.Context, userID uint64, serverID uint64) error
 
-	// 以下为系统内部使用，不带 user_id 条件
 	FindByID(ctx context.Context, serverID uint64) (*entity.Server, error)
-	AgentTokenVersion(ctx context.Context, serverID uint64) (uint64, bool, error)
+	AgentTokenVersion(ctx context.Context, serverID uint64) (uint64, error)
 	SetSSHHostKey(ctx context.Context, serverID uint64, hostKey string) error
 	IncrAgentTokenVersion(ctx context.Context, serverID uint64) (uint64, error)
 	UpdateSysInfo(ctx context.Context, serverID uint64, fields SysInfoFields) error
@@ -32,7 +31,6 @@ type UpdateFields struct {
 	SSHHostKey *string
 }
 
-// SysInfoFields Agent 上报的系统配置，每次全部覆盖
 type SysInfoFields struct {
 	CPU    int
 	RAM    int64
@@ -49,21 +47,24 @@ func NewRepository(db *gorm.DB) Repository {
 	return &repository{db: db}
 }
 
+// Create 写入服务器记录。
 func (r *repository) Create(ctx context.Context, server *entity.Server) error {
 	return repo.WrapError(r.getDB(ctx).Create(server).Error)
 }
 
+// GetByID 按用户和服务器 ID 查询服务器。
 func (r *repository) GetByID(ctx context.Context, userID uint64, serverID uint64) (*entity.Server, error) {
 	return repo.First[entity.Server](r.getDB(ctx), "id = ? AND user_id = ?", serverID, userID)
 }
 
+// List 分页查询用户的服务器。
 func (r *repository) List(ctx context.Context, userID uint64, page int, pageSize int) ([]entity.Server, int64, error) {
 	db := r.getDB(ctx).
 		Model(&entity.Server{}).
 		Where("user_id = ?", userID)
 	var total int64
 	if err := db.Count(&total).Error; err != nil {
-		return nil, 0, err
+		return nil, 0, repo.WrapError(err)
 	}
 	var servers []entity.Server
 	err := db.
@@ -71,9 +72,10 @@ func (r *repository) List(ctx context.Context, userID uint64, page int, pageSize
 		Offset((page - 1) * pageSize).
 		Limit(pageSize).
 		Find(&servers).Error
-	return servers, total, err
+	return servers, total, repo.WrapError(err)
 }
 
+// Update 更新服务器名称、SSH 密码或主机公钥。
 func (r *repository) Update(ctx context.Context, userID uint64, serverID uint64, fields UpdateFields) error {
 	updates := map[string]any{"name": fields.Name}
 	if fields.Password != nil {
@@ -86,22 +88,10 @@ func (r *repository) Update(ctx context.Context, userID uint64, serverID uint64,
 		Model(&entity.Server{}).
 		Where("id = ? AND user_id = ?", serverID, userID).
 		Updates(updates)
-	if result.Error != nil {
-		return repo.WrapError(result.Error)
-	}
-	if result.RowsAffected > 0 {
-		return nil
-	}
-	server, err := r.GetByID(ctx, userID, serverID)
-	if err != nil {
-		return err
-	}
-	if server == nil {
-		return repo.ErrNotFound
-	}
-	return nil
+	return repo.RequireAffected(result)
 }
 
+// Delete 仅删除无关联存档的服务器，区分记录缺失和存档占用。
 func (r *repository) Delete(ctx context.Context, userID uint64, serverID uint64) error {
 	db := r.getDB(ctx)
 	dsts := db.Model(&entity.Dst{}).
@@ -117,29 +107,28 @@ func (r *repository) Delete(ctx context.Context, userID uint64, serverID uint64)
 	if result.RowsAffected > 0 {
 		return nil
 	}
-	server, err := r.GetByID(ctx, userID, serverID)
+	_, err := r.GetByID(ctx, userID, serverID)
 	if err != nil {
 		return err
-	}
-	if server == nil {
-		return repo.ErrNotFound
 	}
 	return ErrServerHasDst
 }
 
+// FindByID 按服务器 ID 查询内部任务所需的服务器信息。
 func (r *repository) FindByID(ctx context.Context, serverID uint64) (*entity.Server, error) {
 	return repo.First[entity.Server](r.getDB(ctx), "id = ?", serverID)
 }
 
-func (r *repository) AgentTokenVersion(ctx context.Context, serverID uint64) (uint64, bool, error) {
+// AgentTokenVersion 读取服务器当前的 Agent 令牌版本。
+func (r *repository) AgentTokenVersion(ctx context.Context, serverID uint64) (uint64, error) {
 	server, err := repo.First[entity.Server](r.getDB(ctx).Select("agent_token_version"), "id = ?", serverID)
-	if err != nil || server == nil {
-		return 0, false, err
+	if err != nil {
+		return 0, err
 	}
-	return server.AgentTokenVersion, true, nil
+	return server.AgentTokenVersion, nil
 }
 
-// SetSSHHostKey 只在尚未记录主机公钥时写入，首次信任后不会被覆盖
+// SetSSHHostKey 仅在尚未记录时写入 SSH 主机公钥。
 func (r *repository) SetSSHHostKey(ctx context.Context, serverID uint64, hostKey string) error {
 	return repo.WrapError(r.getDB(ctx).
 		Model(&entity.Server{}).
@@ -147,7 +136,7 @@ func (r *repository) SetSSHHostKey(ctx context.Context, serverID uint64, hostKey
 		Update("ssh_host_key", hostKey).Error)
 }
 
-// IncrAgentTokenVersion 递增 Agent 令牌版本让旧令牌失效，返回新版本号
+// IncrAgentTokenVersion 递增并返回令牌版本，使旧 Agent 令牌失效。
 func (r *repository) IncrAgentTokenVersion(ctx context.Context, serverID uint64) (uint64, error) {
 	result := r.getDB(ctx).
 		Model(&entity.Server{}).
@@ -159,17 +148,10 @@ func (r *repository) IncrAgentTokenVersion(ctx context.Context, serverID uint64)
 	if result.RowsAffected == 0 {
 		return 0, repo.ErrNotFound
 	}
-	version, isFound, err := r.AgentTokenVersion(ctx, serverID)
-	if err != nil {
-		return 0, err
-	}
-	if !isFound {
-		return 0, repo.ErrNotFound
-	}
-	return version, nil
+	return r.AgentTokenVersion(ctx, serverID)
 }
 
-// UpdateSysInfo 写入系统配置；用 UpdateColumns 不改 updated_at，它只记录用户的修改
+// UpdateSysInfo 写入 Agent 上报的系统配置，保留用户修改时间。
 func (r *repository) UpdateSysInfo(ctx context.Context, serverID uint64, fields SysInfoFields) error {
 	result := r.getDB(ctx).
 		Model(&entity.Server{}).
@@ -181,39 +163,20 @@ func (r *repository) UpdateSysInfo(ctx context.Context, serverID uint64, fields 
 			"os_name": fields.OSName,
 			"arch":    fields.Arch,
 		})
-	if result.Error != nil {
-		return repo.WrapError(result.Error)
-	}
-	if result.RowsAffected > 0 {
-		return nil
-	}
-	// 部分数据库在值未变化时不计入影响行数，再查一次区分是否存在
-	server, err := r.FindByID(ctx, serverID)
-	if err != nil {
-		return err
-	}
-	if server == nil {
-		return repo.ErrNotFound
-	}
-	return nil
+	return repo.RequireAffected(result)
 }
 
-// AddGameEnv 把游戏加入服务器已部署的游戏环境，已存在时不重复添加；
-// 同一台服务器的部署任务不会并发执行，读改写不需要加锁
+// AddGameEnv 将游戏加入已部署列表，已存在时跳过。
 func (r *repository) AddGameEnv(ctx context.Context, serverID uint64, env entity.GameEnvRef) error {
 	server, err := r.FindByID(ctx, serverID)
 	if err != nil {
 		return err
-	}
-	if server == nil {
-		return repo.ErrNotFound
 	}
 	for _, e := range server.GameEnv {
 		if e.Code == env.Code {
 			return nil
 		}
 	}
-	// 用结构体更新才会经过字段的 JSON 序列化；UpdateColumns 不改 updated_at
 	return repo.WrapError(r.getDB(ctx).
 		Model(&entity.Server{}).
 		Where("id = ?", serverID).
@@ -221,6 +184,7 @@ func (r *repository) AddGameEnv(ctx context.Context, serverID uint64, env entity
 		UpdateColumns(&entity.Server{GameEnv: append(server.GameEnv, env)}).Error)
 }
 
+// getDB 优先使用当前事务，否则返回绑定上下文的数据库连接。
 func (r *repository) getDB(ctx context.Context) *gorm.DB {
 	return repo.GetDBFromCtx(ctx, r.db)
 }

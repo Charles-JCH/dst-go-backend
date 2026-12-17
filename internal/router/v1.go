@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// registerV1Routes 注册 v1 路由并划分认证范围。
 func registerV1Routes(r *gin.Engine, h Handlers, rateLimit, auth gin.HandlerFunc) {
 	v1 := r.Group("/api/v1")
 	public := v1.Group("", rateLimit)
@@ -37,6 +38,10 @@ func registerV1Routes(r *gin.Engine, h Handlers, rateLimit, auth gin.HandlerFunc
 			serverGroup.GET("/:id/metrics", h.Server.ListMetrics)
 			serverGroup.POST("/:id/deploy", h.Server.DeployGame)
 			serverGroup.POST("/:id/game/update", h.Server.UpdateGame)
+			serverGroup.GET("/:id/mods/:gameCode/workshop", h.ServerMod.Search)
+			serverGroup.GET("/:id/mods/:gameCode", h.ServerMod.List)
+			serverGroup.POST("/:id/mods/:gameCode", h.ServerMod.Add)
+			serverGroup.DELETE("/:id/mods/:gameCode/:modID", h.ServerMod.Remove)
 		}
 
 		dstGroup := protected.Group("/dst")
@@ -66,10 +71,8 @@ func registerV1Routes(r *gin.Engine, h Handlers, rateLimit, auth gin.HandlerFunc
 		protected.POST("/ws/ticket", h.Auth.IssueWSTicket)
 	}
 
-	// 浏览器实时事件：连接后用一次性 ticket 认证，不走 Authorization 头
 	public.GET("/ws", h.Realtime.ServeWS)
 
-	// Agent 使用自己的令牌认证，不走用户鉴权和 IP 限流
 	agentGroup := v1.Group("/agent")
 	{
 		agentGroup.GET("/ws", h.Agent.ServeWS)

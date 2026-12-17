@@ -25,12 +25,9 @@ type ServerConfig struct {
 type ExecutorConfig struct {
 	ScriptPath  string        `mapstructure:"script_path"`
 	ExecTimeout time.Duration `mapstructure:"exec_timeout"`
-	// GameUser 运行游戏的用户，写入的配置文件归它所有；与 dst.sh 的 CHARLES_USER 一致
-	GameUser string `mapstructure:"game_user"`
-	// ClusterRoot 存档根目录，存档在其下的 Cluster_<槽位> 目录；与 dst.sh 的 DST_KLEI_DIR 一致
-	ClusterRoot string `mapstructure:"cluster_root"`
-	// ModsDir 游戏服务端的模组目录；与 dst.sh 的 DST_ROOT/mods 一致
-	ModsDir string `mapstructure:"mods_dir"`
+	GameUser    string        `mapstructure:"game_user"`
+	ClusterRoot string        `mapstructure:"cluster_root"`
+	ModsDir     string        `mapstructure:"mods_dir"`
 }
 
 type IdentityConfig struct {
@@ -44,34 +41,27 @@ type ServiceConfig struct {
 }
 
 type SysInfoConfig struct {
-	// DiskPath 游戏文件所在目录，上报它所在分区的容量；目录还不存在时取最近一级存在的上级目录
 	DiskPath string `mapstructure:"disk_path"`
 }
 
-// Load 读取并解析配置文件
+// Load 加载 Agent 配置，允许环境变量覆盖默认值。
 func Load(configPath string) (*Config, error) {
 	v := viper.New()
 	v.SetConfigFile(configPath)
 	v.SetConfigType("yaml")
 
-	// 支持环境变量覆盖
 	v.SetEnvPrefix("APP")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
 
-	// 旧版本安装的配置没有 sysinfo，按根分区统计
-	v.SetDefault("sysinfo.disk_path", "/")
-	// 游戏目录由 dst.sh 固定，旧版本安装的配置没有这几项
 	v.SetDefault("executor.game_user", "charles")
 	v.SetDefault("executor.cluster_root", "/home/charles/.klei/DoNotStarveTogether")
 	v.SetDefault("executor.mods_dir", "/home/charles/dst/mods")
 
-	// 读取配置文件
 	if err := v.ReadInConfig(); err != nil {
 		return nil, fmt.Errorf("配置文件读取失败: %w", err)
 	}
 
-	// 反序列化
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("配置文件解析失败: %w", err)

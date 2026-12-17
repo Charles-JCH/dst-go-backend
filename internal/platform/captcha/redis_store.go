@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// RedisStore 实现 base64Captcha.Store 接口，把验证码保存到 Redis
 type RedisStore struct {
 	client *redis.Client
 	prefix string
@@ -23,20 +22,19 @@ func NewRedisStore(client *redis.Client, prefix string, expire time.Duration) *R
 	}
 }
 
-// Set 存储验证码（base64Captcha.Store 接口方法，接口不带 ctx）
+// Set 将图形验证码写入 Redis 并设置有效期。
 func (s *RedisStore) Set(id string, value string) error {
 	ctx := context.Background()
 	key := s.prefix + id
 	return s.client.Set(ctx, key, value, s.expire).Err()
 }
 
-// Get 获取验证码（base64Captcha.Store 接口方法，接口不带 ctx 且无法返回错误）
+// Get 读取图形验证码，读取失败时返回空串。
 func (s *RedisStore) Get(id string, isClear bool) string {
 	ctx := context.Background()
 
 	val, err := s.GetWithContext(ctx, id, isClear)
 	if err != nil {
-		// 接口无法返回错误，只能在这里记录；业务代码走 GetWithContext，由 service 记录
 		slog.ErrorContext(ctx, "图形验证码读取失败", "error", err)
 		return ""
 	}
@@ -44,7 +42,7 @@ func (s *RedisStore) Get(id string, isClear bool) string {
 	return val
 }
 
-// GetWithContext 带 ctx 读取验证码，isClear 为 true 时读取后删除；不存在返回空字符串
+// GetWithContext 读取验证码，需要清除时通过 GETDEL 原子取出。
 func (s *RedisStore) GetWithContext(ctx context.Context, id string, isClear bool) (string, error) {
 	key := s.prefix + id
 	var val string
@@ -65,7 +63,7 @@ func (s *RedisStore) GetWithContext(ctx context.Context, id string, isClear bool
 	return val, nil
 }
 
-// Verify 校验验证码（base64Captcha.Store 接口方法，业务代码请用 captcha.Verify）
+// Verify 比对非空验证码并按需清除。
 func (s *RedisStore) Verify(id, answer string, isClear bool) bool {
 	v := s.Get(id, isClear)
 	return v != "" && v == answer

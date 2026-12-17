@@ -1,6 +1,5 @@
 package entity
 
-// GameCodeDst 饥荒联机版的游戏编码
 const GameCodeDst = "dst"
 
 type GameEnv struct {
@@ -9,11 +8,12 @@ type GameEnv struct {
 	Name string `gorm:"type:varchar(64);not null;comment:游戏名称" json:"name"`
 }
 
-func (GameEnv) TableName() string {
-	return "game_env"
-}
-
 type GameEnvRef struct {
 	Code string `json:"code"`
 	Name string `json:"name"`
+}
+
+// TableName 返回游戏环境表名。
+func (GameEnv) TableName() string {
+	return "game_env"
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 )
 
+// InitLogger 设置全局日志器，生产环境隐藏源码位置。
 func InitLogger(cfg config.LogConfig, env string) (*slog.Logger, error) {
 	isSourceEnabled := env != "prod"
 

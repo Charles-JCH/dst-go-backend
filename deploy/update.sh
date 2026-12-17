@@ -1,18 +1,9 @@
 #!/usr/bin/env bash
-# 在平台服务器上执行：解压发布包，包里有什么就更新什么，由 deploy.sh 和 GitHub Actions 调用
-#
-# 用法：update.sh <发布包路径>
-#
-# 发布包内容（都可以缺省）：
-#   game-panel                 平台程序，更新后重启 game-panel 服务
-#   dst.sh                     安装 Agent 时上传到用户服务器的脚本
-#   agent/                     Agent 程序 dst-agent-linux-amd64、dst-agent-linux-arm64
-#   web/                       前端页面
-#
-# config/config.yaml 和 storage/data/ 只在服务器上维护，本脚本不会改动。
+# 仅更新发布包中包含的组件。
+# 用法 update.sh <发布包路径>
+# 保留 config/config.yaml 和 storage/data/。
 set -euo pipefail
 
-# root 直接执行，其他用户通过免密 sudo 重新执行本脚本
 if [[ "$(id -u)" != 0 ]]; then
   exec sudo -n bash "$0" "$@"
 fi
@@ -39,7 +30,7 @@ if [[ -d "$TMP/agent" ]]; then
   install -m 0644 "$TMP"/agent/* "$APP/storage/agent/"
 fi
 
-# 前端整体替换，避免残留旧版本的文件
+# 整体替换前端目录，清除旧静态资源。
 if [[ -d "$TMP/web" ]]; then
   rm -rf "$APP/web.new" "$APP/web.old"
   cp -r "$TMP/web" "$APP/web.new"
@@ -53,7 +44,7 @@ if [[ -d "$TMP/web" ]]; then
 fi
 
 if [[ -f "$TMP/game-panel" ]]; then
-  # 先写成 .new 再改名：直接覆盖正在运行的程序会报 Text file busy
+  # 原子替换运行中的程序，避免 Text file busy。
   install -m 0755 "$TMP/game-panel" "$APP/game-panel.new"
   mv -f "$APP/game-panel.new" "$APP/game-panel"
 

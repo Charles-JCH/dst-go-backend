@@ -16,12 +16,12 @@ type Response struct {
 	TraceID string `json:"traceID,omitempty"`
 }
 
-// Success 成功
+// Success 返回包含业务数据的成功响应。
 func Success(c *gin.Context, data any) {
 	jsonResponse(c, http.StatusOK, http.StatusOK, "成功", data)
 }
 
-// Fail 失败
+// Fail 返回业务错误，未识别的错误统一返回 500。
 func Fail(c *gin.Context, err error) {
 	var bizErr *apperr.BizError
 	if errors.As(err, &bizErr) {
@@ -31,12 +31,12 @@ func Fail(c *gin.Context, err error) {
 	FailWithMsg(c, 500, "服务器内部错误")
 }
 
-// FailWithMsg 自定义失败状态码和错误消息
+// FailWithMsg 按指定状态码和文案返回失败响应。
 func FailWithMsg(c *gin.Context, code int, msg string) {
 	jsonResponse(c, code, code, msg, nil)
 }
 
-// jsonResponse 统一响应 JSON
+// jsonResponse 输出包含业务码、数据和追踪 ID 的 JSON 响应。
 func jsonResponse(c *gin.Context, httpStatus int, code int, msg string, data any) {
 	traceID := logger.GetTraceID(c.Request.Context())
 	c.JSON(httpStatus, Response{

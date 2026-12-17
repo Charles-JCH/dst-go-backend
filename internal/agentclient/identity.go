@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
+// LoadToken 从身份文件读取 Agent 令牌。
 func LoadToken(path string) (string, error) {
-	// 读取文件
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("agent 身份文件读取失败: %w", err)
@@ -23,12 +23,8 @@ func LoadToken(path string) (string, error) {
 	return token, nil
 }
 
+// SaveToken 将 Agent 令牌写入本地身份文件。
 func SaveToken(path string, token string) error {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return errors.New("agent token 为空")
-	}
-
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("agent 身份目录创建失败: %w", err)

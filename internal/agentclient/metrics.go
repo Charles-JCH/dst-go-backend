@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// MetricsCollector 采集资源使用情况。CPU 使用率和网络速率按与上一次采样的差值计算，
-// 所以需要保留上一次的计数；只在心跳协程里调用，不需要加锁
 type MetricsCollector struct {
 	diskPath string
 	prevCPU  cpuTimes
@@ -28,7 +26,6 @@ type netBytes struct {
 	tx uint64
 }
 
-// NewMetricsCollector 创建时先采样一次作为基准，第一次心跳就能算出使用率
 func NewMetricsCollector(diskPath string) *MetricsCollector {
 	return &MetricsCollector{
 		diskPath: diskPath,
@@ -38,7 +35,7 @@ func NewMetricsCollector(diskPath string) *MetricsCollector {
 	}
 }
 
-// Collect 采集一次；某一项读取失败时为 0，不影响心跳
+// Collect 采集资源用量，按采样差值计算 CPU 使用率和网络速率。
 func (m *MetricsCollector) Collect() protocol.Metrics {
 	now := time.Now()
 	cpu := readCPUTimes()
@@ -61,15 +58,13 @@ func (m *MetricsCollector) Collect() protocol.Metrics {
 	return metrics
 }
 
-// readCPUTimes 读取 /proc/stat 第一行的累计 CPU 时间
+// readCPUTimes 汇总 CPU 时间，避免重复计算 guest 时间。
 func readCPUTimes() cpuTimes {
 	data, err := os.ReadFile("/proc/stat")
 	if err != nil {
 		return cpuTimes{}
 	}
 	line, _, _ := strings.Cut(string(data), "\n")
-	// 格式：cpu  user nice system idle iowait irq softirq steal guest guest_nice
-	// guest 已计入 user，只取前 8 项
 	fields := strings.Fields(line)
 	if len(fields) < 9 || fields[0] != "cpu" {
 		return cpuTimes{}
@@ -81,14 +76,14 @@ func readCPUTimes() cpuTimes {
 			return cpuTimes{}
 		}
 		t.total += v
-		if i == 3 || i == 4 { // idle、iowait
+		if i == 3 || i == 4 {
 			t.idle += v
 		}
 	}
 	return t
 }
 
-// cpuPercent 两次采样之间的 CPU 使用率（0～100）
+// cpuPercent 计算两次采样间的 CPU 使用百分比。
 func cpuPercent(prev, cur cpuTimes) float64 {
 	total := counterDelta(prev.total, cur.total)
 	if total == 0 {
@@ -98,8 +93,7 @@ func cpuPercent(prev, cur cpuTimes) float64 {
 	return float64(busy) * 100 / float64(total)
 }
 
-// readNetBytes 读取 /proc/net/dev，累加物理网卡的收发字节数；
-// 回环和虚拟网卡（docker0、veth 等）会重复计算同一份流量，跳过
+// readNetBytes 汇总非虚拟网卡的收发字节数，避免重复计量。
 func readNetBytes() netBytes {
 	f, err := os.Open("/proc/net/dev")
 	if err != nil {
@@ -110,10 +104,9 @@ func readNetBytes() netBytes {
 	var n netBytes
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		// 格式：  eth0: rxBytes rxPackets ...（共 8 项接收）txBytes ...
 		name, stats, ok := strings.Cut(scanner.Text(), ":")
 		if !ok {
-			continue // 表头
+			continue
 		}
 		name = strings.TrimSpace(name)
 		if _, err := os.Stat("/sys/devices/virtual/net/" + name); err == nil {
@@ -134,7 +127,7 @@ func readNetBytes() netBytes {
 	return n
 }
 
-// readLoad1 读取 /proc/loadavg 的 1 分钟平均负载
+// readLoad1 读取系统最近一分钟的平均负载。
 func readLoad1() float64 {
 	data, err := os.ReadFile("/proc/loadavg")
 	if err != nil {
@@ -151,7 +144,7 @@ func readLoad1() float64 {
 	return load
 }
 
-// counterDelta 累计计数的增量；计数被重置（如网卡重新加载）时返回 0
+// counterDelta 计算相邻采样的差值，计数器重置时返回零。
 func counterDelta(prev, cur uint64) uint64 {
 	if cur < prev {
 		return 0

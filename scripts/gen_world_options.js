@@ -1,17 +1,15 @@
-// 从游戏的 customize.lua + chinese_s.po + 默认存档的 leveldataoverride.lua 生成世界设置目录和模板，
-// 并从游戏图集中切出每个设置项的图标。游戏更新增加了新设置项时重新生成：
+// 生成世界设置目录、Lua 模板和图标。游戏设置更新后重新生成。
 //   world_options.json → 后端 internal/service/dst/
 //   leveldataoverride_*.lua.tmpl → 后端 internal/service/dst/templates/
 //   world-icons/<设置项>.webp → 前端 public/world-icons/
 //
-// 准备：
-//   在已部署游戏的服务器上取出两个文件
+// 从服务端提取配置和翻译文件
 //     unzip -p ~/dst/data/databundles/scripts.zip scripts/map/customize.lua > customize.lua
 //     unzip -p ~/dst/data/databundles/scripts.zip scripts/languages/chinese_s.po > chinese_s.po
-//   专用服务器不带界面贴图，从 Steam 客户端的 data/images/ 取三套图集（.tex + .xml）：
+// 从 Steam 客户端的 data/images/ 提取以下图集（.tex 和 .xml）
 //     customisation、worldgen_customization、worldsettings_customization
-// 用法（需要 Lua 虚拟机 fengari 和图片库 sharp：在任意临时目录 npm install fengari@0.1.4 sharp@0.33.5，
-// 再用 NODE_PATH 指向该目录的 node_modules）：
+// 依赖安装命令 npm install fengari@0.1.4 sharp@0.33.5
+// 在独立目录安装时，将 NODE_PATH 指向对应的 node_modules。
 //   node gen_world_options.js <customize.lua> <chinese_s.po> <默认存档目录> <图集目录> <输出目录>
 const fs = require('fs')
 const path = require('path')
@@ -20,10 +18,10 @@ const sharp = require('sharp')
 const { decodeKTEX } = require('./ktex')
 
 const [customizePath, poPath, archiveDir, atlasDir, outDir] = process.argv.slice(2)
-/** 图标输出尺寸，页面按一半显示，兼顾高分屏 */
+/** 图标按显示尺寸的两倍输出。 */
 const ICON_SIZE = 64
 
-// 1. 执行 customize.lua：STRINGS.xxx 换成字符串常量，其余依赖用桩代替
+// 以字符串键替代 STRINGS 引用，模拟其余游戏依赖。
 let src = fs.readFileSync(customizePath, 'utf8')
 src = src.replace(/STRINGS(\.[A-Za-z0-9_]+)+/g, (m) => `("${m}")`)
 
@@ -97,7 +95,7 @@ if (lauxlib.luaL_dostring(L, to_luastring(prelude)) !== 0) {
 lua.lua_getglobal(L, to_luastring('RESULT'))
 const raw = JSON.parse(to_jsstring(lua.lua_tostring(L, -1)))
 
-// 2. 中文翻译：msgctxt "STRINGS.X.Y" → msgstr
+// 按 msgctxt 索引中文翻译。
 const po = fs.readFileSync(poPath, 'utf8')
 const tr = new Map()
 const re = /msgctxt "([^"]+)"\r?\nmsgid "((?:[^"\\]|\\.)*)"\r?\nmsgstr "((?:[^"\\]|\\.)*)"/g
@@ -110,7 +108,7 @@ const translate = (text) =>
     return k.split('.').pop()
   }).replace(/ /g, '')
 
-// 3. 默认存档的 overrides：key=字面量
+// 读取默认存档的 overrides 字面量。
 function readArchive(file) {
   const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
   const start = text.indexOf('  overrides={\n')
@@ -147,7 +145,7 @@ for (const [loc, shard] of [['forest', 'Master'], ['cave', 'Caves']]) {
       options: o.options.map((d) => ({ value: d.data, label: translate(d.text) }))
     }
   })
-  // 目录之外的键（如 has_ocean、layout_mode）原样保留默认存档的字面量
+  // 目录外的键保留原始 Lua 字面量。
   const names = new Set(options.map((o) => o.name))
   const fixed = Object.fromEntries(Object.entries(archive.values).filter(([k]) => !names.has(k)))
   catalog[shard.toLowerCase()] = { options, fixed }
@@ -160,7 +158,7 @@ fs.writeFileSync(path.join(outDir, 'world_options.json'), JSON.stringify(catalog
 console.log('master', catalog.master.options.length, 'options,', Object.keys(catalog.master.fixed).length, 'fixed')
 console.log('caves', catalog.caves.options.length, 'options,', Object.keys(catalog.caves.fixed).length, 'fixed')
 
-// 4. 图标：按 xml 中的 uv 从图集切出，文件名为设置项名称（地面、洞穴同名设置项的图标相同）
+// 按 XML 中的 UV 坐标裁切图标，同名设置项共用图标。
 const icons = new Map()
 for (const o of [...raw.forest, ...raw.cave]) {
   if (!o.atlas || !o.image) warnings.push(`${o.name}: 没有图标`)
@@ -185,7 +183,7 @@ async function writeIcons() {
       warnings.push(`${name}: 图集 ${atlas} 中没有 ${image}`)
       continue
     }
-    // 纹理按行倒置存储，v 从图片底部算起：在原始数据中直接按 v 取区域，再上下翻转
+    // 纹理倒序存储，按底部起算的 v 坐标裁切后垂直翻转。
     const left = Math.round(uv.u1 * texture.width)
     const top = Math.round(uv.v1 * texture.height)
     const width = Math.round(uv.u2 * texture.width) - left

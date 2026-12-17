@@ -7,6 +7,7 @@ import (
 	"testing"
 )
 
+// TestRenderConfig 验证存档配置渲染、槽位端口和模组列表。
 func TestRenderConfig(t *testing.T) {
 	dst := &entity.Dst{Slot: 3, Name: "我的世界 & <冬天>", Description: "群：123", Password: "p@ss", MaxPlayers: 8, Mods: []string{"378160973"}}
 	files, err := renderConfig(dst, "pds-g^KU_token", []string{"378160973", "1216718131", "378160973"})
@@ -21,10 +22,10 @@ func TestRenderConfig(t *testing.T) {
 	ini := got[protocol.FileClusterINI]
 	for _, want := range []string{
 		"max_players = 8\n",
-		"cluster_name = 我的世界 & <冬天>\n", // text/template 不做 HTML 转义
+		"cluster_name = 我的世界 & <冬天>\n",
 		"cluster_password = p@ss\n",
 		"cluster_description = 群：123\n",
-		"master_port = 10908\n", // 10888 + (3-1)*10
+		"master_port = 10908\n",
 	} {
 		if !strings.Contains(ini, want) {
 			t.Errorf("cluster.ini 缺少 %q:\n%s", want, ini)

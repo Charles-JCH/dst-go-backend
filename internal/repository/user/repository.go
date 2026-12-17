@@ -26,27 +26,27 @@ func NewRepository(db *gorm.DB) Repository {
 	return &repository{db: db}
 }
 
-// Create 创建新用户
+// Create 写入用户记录。
 func (r *repository) Create(ctx context.Context, user *entity.User) error {
 	return repo.WrapError(r.getDB(ctx).Create(user).Error)
 }
 
-// GetByID 根据用户 ID 查询
+// GetByID 按用户 ID 查询账号。
 func (r *repository) GetByID(ctx context.Context, userID uint64) (*entity.User, error) {
 	return repo.First[entity.User](r.getDB(ctx), "id = ?", userID)
 }
 
-// GetByUsername 根据用户名查询
+// GetByUsername 按用户名查询账号。
 func (r *repository) GetByUsername(ctx context.Context, username string) (*entity.User, error) {
 	return repo.First[entity.User](r.getDB(ctx), "username = ?", username)
 }
 
-// GetByPhone 根据手机号查询
+// GetByPhone 按手机号查询账号。
 func (r *repository) GetByPhone(ctx context.Context, phone string) (*entity.User, error) {
 	return repo.First[entity.User](r.getDB(ctx), "phone = ?", phone)
 }
 
-// UpdatePassword 更新用户密码并递增令牌版本
+// UpdatePassword 按令牌版本更新密码并递增版本，防止重复重置。
 func (r *repository) UpdatePassword(ctx context.Context, userID uint64, passwordHash string, tokenVersion uint64) error {
 	result := r.getDB(ctx).
 		Model(&entity.User{}).
@@ -61,16 +61,14 @@ func (r *repository) UpdatePassword(ctx context.Context, userID uint64, password
 	if result.RowsAffected > 0 {
 		return nil
 	}
-	user, err := r.GetByID(ctx, userID)
+	_, err := r.GetByID(ctx, userID)
 	if err != nil {
 		return err
-	}
-	if user == nil {
-		return repo.ErrNotFound
 	}
 	return ErrTokenVersionConflict
 }
 
+// getDB 优先使用当前事务，否则返回绑定上下文的数据库连接。
 func (r *repository) getDB(ctx context.Context) *gorm.DB {
 	return repo.GetDBFromCtx(ctx, r.db)
 }

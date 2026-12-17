@@ -1,9 +1,6 @@
 package sms
 
-import (
-	"context"
-	"log/slog"
-)
+import "context"
 
 type mockSMSClient struct{}
 
@@ -11,7 +8,7 @@ func NewMockSMSClient() Client {
 	return &mockSMSClient{}
 }
 
-func (c *mockSMSClient) SendSMS(ctx context.Context, phone, code string) error {
-	slog.InfoContext(ctx, "模拟短信发送", "phone", phone, "code", code)
-	return nil
+// SendSMS 模拟发送短信，仅返回上下文错误。
+func (c *mockSMSClient) SendSMS(ctx context.Context, _, _ string) error {
+	return ctx.Err()
 }

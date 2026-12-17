@@ -13,6 +13,7 @@ type UserResp struct {
 	Status   int     `json:"status"`
 }
 
+// ToUserResp 提取可返回给用户的账号资料。
 func ToUserResp(u *entity.User) *UserResp {
 	return &UserResp{
 		ID:       u.ID,

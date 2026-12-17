@@ -17,9 +17,8 @@ type ServerResp struct {
 	OSName        string        `json:"osName"`
 	Arch          string        `json:"arch"`
 	GameEnv       []GameEnvResp `json:"gameEnv"`
-	Mods          []string      `json:"mods"`
-	IsAgentOnline bool          `json:"agentOnline"`
-	Metrics       *MetricsResp  `json:"metrics"` // 最近一次资源使用情况，Agent 离线或没有数据时为 null
+	IsAgentOnline bool          `json:"isAgentOnline"`
+	Metrics       *MetricsResp  `json:"metrics"`
 	CreatedAt     time.Time     `json:"createdAt"`
 	UpdatedAt     time.Time     `json:"updatedAt"`
 }
@@ -31,7 +30,6 @@ type ServerListResp struct {
 	PageSize int          `json:"pageSize"`
 }
 
-// MetricsResp 资源使用情况；ramUsed、diskUsed 单位为字节，netRx、netTx 单位为字节/秒
 type MetricsResp struct {
 	Time       time.Time `json:"time"`
 	CPUPercent float64   `json:"cpuPercent"`
@@ -46,15 +44,11 @@ type MetricsListResp struct {
 	List []MetricsResp `json:"list"`
 }
 
+// ToServerResp 组装服务器信息、Agent 在线状态和资源采样。
 func ToServerResp(server *entity.Server, isAgentOnline bool, metrics *entity.ServerMetrics) *ServerResp {
 	gameEnv := make([]GameEnvResp, 0, len(server.GameEnv))
 	for _, env := range server.GameEnv {
 		gameEnv = append(gameEnv, GameEnvResp{Code: env.Code, Name: env.Name})
-	}
-
-	mods := server.Mods
-	if mods == nil {
-		mods = []string{}
 	}
 
 	return &ServerResp{
@@ -69,7 +63,6 @@ func ToServerResp(server *entity.Server, isAgentOnline bool, metrics *entity.Ser
 		OSName:        server.OSName,
 		Arch:          server.Arch,
 		GameEnv:       gameEnv,
-		Mods:          mods,
 		IsAgentOnline: isAgentOnline,
 		Metrics:       ToMetricsResp(metrics),
 		CreatedAt:     server.CreatedAt,
@@ -77,6 +70,7 @@ func ToServerResp(server *entity.Server, isAgentOnline bool, metrics *entity.Ser
 	}
 }
 
+// ToMetricsResp 将资源采样转换为响应，无采样时返回 nil。
 func ToMetricsResp(m *entity.ServerMetrics) *MetricsResp {
 	if m == nil {
 		return nil

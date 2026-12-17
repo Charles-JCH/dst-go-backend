@@ -5,17 +5,17 @@ import (
 	"github.com/gin-gonic/gin/binding"
 	playground "github.com/go-playground/validator/v10"
 	"regexp"
+	"strings"
 )
 
 var (
-	phonePattern = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
-	// linuxUserPattern Linux 用户名：小写字母或下划线开头，最长 32 位
-	linuxUserPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
-	// singleLinePattern 不含换行等控制字符，内容会写入游戏配置文件，换行会破坏文件格式
+	modIDPattern      = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+	phonePattern      = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
+	linuxUserPattern  = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 	singleLinePattern = regexp.MustCompile(`^[^\p{Cc}]*$`)
 )
 
-// Register 注册自定义的参数校验规则，需要在创建路由前调用
+// Register 注册请求字段的自定义校验规则。
 func Register() error {
 	engine, ok := binding.Validator.Engine().(*playground.Validate)
 	if !ok {
@@ -27,16 +27,21 @@ func Register() error {
 		return err
 	}
 	if err := engine.RegisterValidation("linuxuser", func(fl playground.FieldLevel) bool {
-		return IsLinuxUsername(fl.Field().String())
+		return linuxUserPattern.MatchString(fl.Field().String())
+	}); err != nil {
+		return err
+	}
+	if err := engine.RegisterValidation("notblank", func(fl playground.FieldLevel) bool {
+		return strings.TrimSpace(fl.Field().String()) != ""
+	}); err != nil {
+		return err
+	}
+	if err := engine.RegisterValidation("modid", func(fl playground.FieldLevel) bool {
+		return modIDPattern.MatchString(fl.Field().String())
 	}); err != nil {
 		return err
 	}
 	return engine.RegisterValidation("singleline", func(fl playground.FieldLevel) bool {
 		return singleLinePattern.MatchString(fl.Field().String())
 	})
-}
-
-// IsLinuxUsername 是否为合法的 Linux 用户名
-func IsLinuxUsername(s string) bool {
-	return linuxUserPattern.MatchString(s)
 }

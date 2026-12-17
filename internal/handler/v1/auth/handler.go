@@ -29,8 +29,7 @@ func NewHandler(authService auth.Service, refreshExpire time.Duration, isCookieS
 	}
 }
 
-// GetCaptcha 获取图形验证码
-// [GET] /api/v1/auth/captcha
+// GetCaptcha 获取图形验证码及其标识。
 func (h *Handler) GetCaptcha(c *gin.Context) {
 	resp, err := h.authService.GenerateCaptcha(c.Request.Context())
 	if err != nil {
@@ -40,8 +39,7 @@ func (h *Handler) GetCaptcha(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// SendSMSCode 发送短信验证码
-// [POST] /api/v1/auth/sms-code
+// SendSMSCode 提交短信验证码发送请求。
 func (h *Handler) SendSMSCode(c *gin.Context) {
 	var req request.SendSMSCodeReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -55,8 +53,7 @@ func (h *Handler) SendSMSCode(c *gin.Context) {
 	result.Success(c, nil)
 }
 
-// Register 注册
-// [POST] /api/v1/auth/register
+// Register 注册用户并写入刷新凭证。
 func (h *Handler) Register(c *gin.Context) {
 	var req request.RegisterReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -72,8 +69,7 @@ func (h *Handler) Register(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// Login 密码登录
-// [POST] /api/v1/auth/login
+// Login 使用手机号和密码登录。
 func (h *Handler) Login(c *gin.Context) {
 	var req request.LoginReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -89,8 +85,7 @@ func (h *Handler) Login(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// LoginBySMS 短信免密登录
-// [POST] /api/v1/auth/login/sms
+// LoginBySMS 使用短信验证码登录。
 func (h *Handler) LoginBySMS(c *gin.Context) {
 	var req request.LoginBySMSReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -106,8 +101,7 @@ func (h *Handler) LoginBySMS(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// RefreshToken 刷新 AccessToken
-// [POST] /api/v1/auth/refresh
+// RefreshToken 刷新访问令牌并更新刷新凭证 Cookie。
 func (h *Handler) RefreshToken(c *gin.Context) {
 	refreshToken, err := c.Cookie(RefreshTokenCookieName)
 	if err != nil || refreshToken == "" {
@@ -123,8 +117,7 @@ func (h *Handler) RefreshToken(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// Logout 退出登录
-// [POST] /api/v1/auth/logout
+// Logout 注销登录凭证并清除刷新 Cookie。
 func (h *Handler) Logout(c *gin.Context) {
 	accessToken, ok := handler.BearerToken(c)
 	if !ok {
@@ -143,8 +136,7 @@ func (h *Handler) Logout(c *gin.Context) {
 	result.Success(c, nil)
 }
 
-// VerifyResetCode 重置密码第一步
-// [POST] /api/v1/auth/password/verify
+// VerifyResetCode 校验短信验证码并返回密码重置凭证。
 func (h *Handler) VerifyResetCode(c *gin.Context) {
 	var req request.VerifyResetCodeReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -159,8 +151,7 @@ func (h *Handler) VerifyResetCode(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// ResetPassword 重置密码第二步
-// [POST] /api/v1/auth/password/reset
+// ResetPassword 使用重置凭证设置新密码。
 func (h *Handler) ResetPassword(c *gin.Context) {
 	var req request.ResetPasswordReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -174,21 +165,14 @@ func (h *Handler) ResetPassword(c *gin.Context) {
 	result.Success(c, nil)
 }
 
-// GetProfile 获取当前登录用户的信息
-// [GET] /api/v1/auth/profile
+// GetProfile 返回当前登录用户的资料。
 func (h *Handler) GetProfile(c *gin.Context) {
-	user, err := h.authService.GetProfile(c.Request.Context(), c.GetUint64("userID"))
-	if err != nil {
-		result.Fail(c, err)
-		return
-	}
-	result.Success(c, user)
+	result.Success(c, c.MustGet(handler.UserKey))
 }
 
-// IssueWSTicket 签发浏览器 WebSocket 的一次性 ticket
-// [POST] /api/v1/ws/ticket
+// IssueWSTicket 签发浏览器 WebSocket 的一次性连接票据。
 func (h *Handler) IssueWSTicket(c *gin.Context) {
-	resp, err := h.authService.IssueWSTicket(c.Request.Context(), c.GetUint64("userID"))
+	resp, err := h.authService.IssueWSTicket(c.Request.Context(), handler.UserID(c))
 	if err != nil {
 		result.Fail(c, err)
 		return
@@ -196,7 +180,7 @@ func (h *Handler) IssueWSTicket(c *gin.Context) {
 	result.Success(c, resp)
 }
 
-// setRefreshTokenCookie 设置 HttpOnly Cookie
+// setRefreshTokenCookie 将刷新凭证写入 HttpOnly Cookie。
 func (h *Handler) setRefreshTokenCookie(c *gin.Context, refreshToken string) {
 	c.SetSameSite(http.SameSiteStrictMode)
 	c.SetCookie(
@@ -210,7 +194,7 @@ func (h *Handler) setRefreshTokenCookie(c *gin.Context, refreshToken string) {
 	)
 }
 
-// clearRefreshTokenCookie 清除 Cookie
+// clearRefreshTokenCookie 使刷新凭证 Cookie 立即过期。
 func (h *Handler) clearRefreshTokenCookie(c *gin.Context) {
 	c.SetSameSite(http.SameSiteStrictMode)
 	c.SetCookie(

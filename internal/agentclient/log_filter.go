@@ -8,22 +8,18 @@ import (
 )
 
 const (
-	maxLogLine       = 4 * 1024    // 单行日志上限，超出截断
-	progressInterval = time.Second // 进度行在这段时间内只发送最后一条
+	maxLogLine       = 4 * 1024
+	progressInterval = time.Second
 )
 
 var (
-	// ansiPattern 终端颜色等控制序列，如 \033[1;32m
-	ansiPattern = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
-	// progressPattern steamcmd 等工具的下载进度行
+	ansiPattern     = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 	progressPattern = regexp.MustCompile(`(?i)progress:`)
 )
 
-// logFilter 整理脚本输出再发送：去掉颜色代码、截断超长行，并合并刷屏的进度行。
-// 只在执行命令的协程里使用，不需要加锁
 type logFilter struct {
 	send         func(line string)
-	pending      string // 被合并、还没发送的最新进度行
+	pending      string
 	hasPending   bool
 	lastProgress time.Time
 }
@@ -32,6 +28,7 @@ func newLogFilter(send func(line string)) *logFilter {
 	return &logFilter{send: send}
 }
 
+// Write 清理日志并按时间窗口合并进度，保留输出顺序。
 func (f *logFilter) Write(line string) {
 	line = cleanLogLine(line)
 	if line == "" {
@@ -39,7 +36,7 @@ func (f *logFilter) Write(line string) {
 	}
 
 	if !progressPattern.MatchString(line) {
-		f.Flush() // 先补发被合并的进度行，保证先后顺序
+		f.Flush()
 		f.send(line)
 		return
 	}
@@ -54,7 +51,7 @@ func (f *logFilter) Write(line string) {
 	f.send(line)
 }
 
-// Flush 发送最后一条被合并的进度行，命令结束时调用
+// Flush 发送尚未上报的最后一条进度。
 func (f *logFilter) Flush() {
 	if !f.hasPending {
 		return
@@ -65,7 +62,7 @@ func (f *logFilter) Flush() {
 	f.send(line)
 }
 
-// cleanLogLine 去掉颜色代码；带 \r 的行是在原地刷新的进度，只保留最后一段
+// cleanLogLine 去除控制码，保留最后一次刷新内容并安全截断 UTF-8 文本。
 func cleanLogLine(line string) string {
 	if i := strings.LastIndex(strings.TrimRight(line, "\r"), "\r"); i >= 0 {
 		line = line[i+1:]

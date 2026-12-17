@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"game-panel/internal/protocol"
 	"github.com/gorilla/websocket"
+	"log/slog"
 	"net/http"
-	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ func NewClient(serverCfg ServerConfig, identityCfg IdentityConfig, serviceCfg Se
 	}
 }
 
+// Start 加载或保存身份令牌，断线后定时重连。
 func (c *Client) Start(ctx context.Context, token string) error {
 	token = strings.TrimSpace(token)
 	if token != "" {
@@ -56,7 +58,7 @@ func (c *Client) Start(ctx context.Context, token string) error {
 		}
 
 		if err := c.connectAndServe(ctx); err != nil && ctx.Err() == nil {
-			_, _ = fmt.Fprintf(os.Stderr, "agent 连接异常: %v\n", err)
+			slog.WarnContext(ctx, "平台连接异常", "error", err)
 		}
 
 		select {
@@ -67,6 +69,7 @@ func (c *Client) Start(ctx context.Context, token string) error {
 	}
 }
 
+// connectAndServe 连接平台，上报系统配置并处理消息和心跳。
 func (c *Client) connectAndServe(ctx context.Context) error {
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+c.token)
@@ -83,7 +86,6 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	}
 	defer conn.Close()
 
-	// 每次连上都上报系统配置，服务器重启、扩容后平台能拿到最新值
 	if err := c.send(conn, "", protocol.TypeSysInfo, CollectSysInfo(c.sysInfo.DiskPath)); err != nil {
 		return fmt.Errorf("系统配置上报失败: %w", err)
 	}
@@ -106,6 +108,7 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	return err
 }
 
+// readLoop 接收平台命令和卸载通知。
 func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn) error {
 	for {
 		var env protocol.Envelope
@@ -127,10 +130,12 @@ func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn) error {
 	}
 }
 
+// sendAck 回传命令接收状态。
 func (c *Client) sendAck(conn *websocket.Conn, id string, a protocol.Ack) error {
 	return c.send(conn, id, protocol.TypeAck, a)
 }
 
+// send 串行写入 WebSocket 消息并限制写入时间。
 func (c *Client) send(conn *websocket.Conn, id string, msgType string, payload any) error {
 	env := protocol.Envelope{
 		ID:   id,
@@ -158,48 +163,85 @@ func (c *Client) send(conn *websocket.Conn, id string, msgType string, payload a
 	return nil
 }
 
+// handleCommand 按任务 ID 去重并回传执行结果，启动前先持久化 ID。
 func (c *Client) handleCommand(ctx context.Context, conn *websocket.Conn, id string, payload protocol.CmdPayload) {
-	// 先占用执行器再确认：已有命令在执行时直接拒绝，平台不会把任务标成执行中
-	if !c.executor.Acquire() {
-		if err := c.sendAck(conn, id, protocol.Ack{IsAccepted: false, Reason: "已有命令在执行"}); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "命令确认发送失败 commandID=%s error=%v\n", id, err)
-			_ = conn.Close()
-		}
+	taskID, err := strconv.ParseUint(id, 10, 64)
+	if err != nil || taskID == 0 {
+		c.reject(ctx, conn, id, "命令 ID 无效")
+		return
+	}
+	isAcquired, isDuplicate := c.executor.Acquire(id)
+	if isDuplicate {
+		return
+	}
+	if !isAcquired {
+		c.reject(ctx, conn, id, "已有命令在执行")
 		return
 	}
 	defer c.executor.Release()
 
+	path := c.identity.Path + ".command"
+	record, err := loadCommand(path)
+	if err != nil {
+		slog.ErrorContext(ctx, "命令记录读取失败", "commandID", id, "error", err)
+		c.reject(ctx, conn, id, "命令执行记录不可用")
+		return
+	}
+	if taskID < record.ID {
+		c.reject(ctx, conn, id, "命令已过期")
+		return
+	}
+	if taskID == record.ID {
+		if err := c.sendResult(conn, id, &record.Result); err != nil {
+			_ = conn.Close()
+		}
+		return
+	}
 	if err := c.sendAck(conn, id, protocol.Ack{IsAccepted: true}); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "命令确认发送失败 commandID=%s error=%v\n", id, err)
+		slog.WarnContext(ctx, "命令确认发送失败", "commandID", id, "error", err)
 		_ = conn.Close()
+		return
+	}
+	record = commandRecord{ID: taskID, Result: protocol.Result{ExitCode: -1}}
+	if err := record.save(path); err != nil {
+		slog.ErrorContext(ctx, "命令记录写入失败", "commandID", id, "error", err)
+		_ = conn.Close()
+		return
 	}
 
 	var reportOnce sync.Once
 	logs := newLogFilter(func(line string) {
 		if err := c.sendLog(conn, id, line); err != nil {
 			reportOnce.Do(func() {
-				_, _ = fmt.Fprintf(os.Stderr, "执行日志发送失败 commandID=%s error=%v\n", id, err)
+				slog.WarnContext(ctx, "执行日志发送失败", "commandID", id, "error", err)
 				_ = conn.Close()
 			})
 		}
 	})
 	result := c.executor.Execute(ctx, payload, logs.Write)
 	logs.Flush()
+	record.Result = *result
+	if err := record.save(path); err != nil {
+		slog.ErrorContext(ctx, "命令结果记录失败", "commandID", id, "error", err)
+	}
 
 	if err := c.sendResult(conn, id, result); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "执行结果发送失败 commandID=%s success=%t exitCode=%d error=%v\n", id, result.IsSuccess, result.ExitCode, err)
+		slog.ErrorContext(ctx, "执行结果发送失败", "commandID", id, "success", result.IsSuccess, "exitCode", result.ExitCode, "error", err)
 		_ = conn.Close()
 	}
 }
 
+// sendLog 回传一行命令日志。
 func (c *Client) sendLog(conn *websocket.Conn, id string, line string) error {
 	return c.send(conn, id, protocol.TypeLog, protocol.Log{Content: line})
 }
 
+// sendResult 回传命令执行结果。
 func (c *Client) sendResult(conn *websocket.Conn, id string, r *protocol.Result) error {
 	return c.send(conn, id, protocol.TypeResult, r)
 }
 
+// heartbeatLoop 定期发送心跳和资源采样。
 func (c *Client) heartbeatLoop(ctx context.Context, conn *websocket.Conn) error {
 	ticker := time.NewTicker(c.cfg.HeartbeatInterval)
 	defer ticker.Stop()
@@ -209,10 +251,17 @@ func (c *Client) heartbeatLoop(ctx context.Context, conn *websocket.Conn) error 
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			// 心跳顺带上报资源使用情况
 			if err := c.send(conn, "", protocol.TypePing, c.metrics.Collect()); err != nil {
 				return fmt.Errorf("心跳发送失败: %w", err)
 			}
 		}
+	}
+}
+
+// reject 拒绝命令并回传原因。
+func (c *Client) reject(ctx context.Context, conn *websocket.Conn, id string, reason string) {
+	if err := c.sendAck(conn, id, protocol.Ack{IsAccepted: false, Reason: reason}); err != nil {
+		slog.WarnContext(ctx, "命令确认发送失败", "commandID", id, "error", err)
+		_ = conn.Close()
 	}
 }

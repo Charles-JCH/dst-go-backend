@@ -1,4 +1,4 @@
-// KTEX 解码（只取第一层 mip），支持 DXT1 / DXT3 / DXT5 / RGBA，输出 RGBA，行顺序与文件中一致
+// 仅解码首层 mip，按原行序输出 RGBA。
 const PIXEL_DXT1 = 0
 const PIXEL_DXT3 = 1
 const PIXEL_DXT5 = 2
@@ -88,7 +88,7 @@ function dxt5Alpha(src, off) {
     for (let i = 1; i < 5; i++) table.push(Math.round(((5 - i) * a0 + i * a1) / 5))
     table.push(0, 255)
   }
-  // 6 字节共 48 位，每个像素 3 位
+  // 16 个像素共用 48 位索引，每个占 3 位。
   let bits = 0n
   for (let i = 0; i < 6; i++) bits |= BigInt(src[off + 2 + i]) << BigInt(8 * i)
   const alpha = new Uint8Array(16)

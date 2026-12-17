@@ -29,7 +29,6 @@ func NewRedisClient(cfg *Config) (*redis.Client, error) {
 		WriteTimeout: cfg.WriteTimeout,
 	})
 
-	// 执行 Ping 校验连通性
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 

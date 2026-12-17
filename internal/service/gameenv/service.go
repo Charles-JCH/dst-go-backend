@@ -5,7 +5,6 @@ import (
 	"game-panel/internal/apperr"
 	"game-panel/internal/model/response"
 	"game-panel/internal/repository/gameenv"
-	"log/slog"
 )
 
 type Service interface {
@@ -20,12 +19,11 @@ func NewService(gameEnvRepo gameenv.Repository) Service {
 	return &service{gameEnvRepo: gameEnvRepo}
 }
 
-// List 查询可部署的游戏环境
+// List 查询可部署的游戏环境并转换为响应列表。
 func (s *service) List(ctx context.Context) ([]response.GameEnvResp, error) {
 	envs, err := s.gameEnvRepo.List(ctx)
 	if err != nil {
-		slog.ErrorContext(ctx, "游戏环境查询失败", "error", err)
-		return nil, apperr.NewBizError(500, "游戏环境查询失败")
+		return nil, apperr.Internal(ctx, "游戏环境查询失败", err)
 	}
 	list := make([]response.GameEnvResp, 0, len(envs))
 	for _, env := range envs {

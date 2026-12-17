@@ -17,13 +17,13 @@ func NewPasswordHasher() PasswordHasher {
 	return &bcryptHasher{cost: bcrypt.DefaultCost}
 }
 
-// HashPassword 生成密码哈希
+// HashPassword 计算登录密码的哈希值。
 func (h *bcryptHasher) HashPassword(password string) (string, error) {
 	bytes, err := bcrypt.GenerateFromPassword([]byte(password), h.cost)
 	return string(bytes), err
 }
 
-// ComparePassword 校验明文密码与密码哈希是否一致
+// ComparePassword 校验明文密码是否与已存哈希匹配。
 func (h *bcryptHasher) ComparePassword(hashedPassword string, password string) bool {
 	err := bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password))
 	return err == nil

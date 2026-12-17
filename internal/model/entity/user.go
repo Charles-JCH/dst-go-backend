@@ -1,6 +1,5 @@
 package entity
 
-// User 用户实体
 type User struct {
 	BaseModel
 	Username     string  `gorm:"type:varchar(64);uniqueIndex;not null;comment:用户名" json:"username"`
@@ -12,6 +11,7 @@ type User struct {
 	TokenVersion uint64  `gorm:"not null;default:1" json:"-"`
 }
 
+// TableName 返回用户表名。
 func (User) TableName() string {
 	return "user"
 }

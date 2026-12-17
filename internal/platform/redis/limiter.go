@@ -29,7 +29,7 @@ func NewLimiter(client *redis.Client) Limiter {
 	return &limiter{client: client}
 }
 
-// Allow 判断当前请求是否在窗口额度内，每次调用占用一个额度
+// Allow 递增窗口计数并判断请求是否超限。
 func (l *limiter) Allow(ctx context.Context, key string, limit int64, window time.Duration) (bool, error) {
 	result, err := rateLimitLua.Run(ctx, l.client, []string{key}, window.Milliseconds(), limit).Int64()
 	if err != nil {
