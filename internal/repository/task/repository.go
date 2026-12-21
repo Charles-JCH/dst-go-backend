@@ -15,7 +15,7 @@ var ErrStatusConflict = errors.New("任务状态已变更")
 type Repository interface {
 	Create(ctx context.Context, task *entity.Task) error
 	GetByID(ctx context.Context, userID uint64, taskID uint64) (*entity.Task, error)
-	List(ctx context.Context, userID uint64, query ListQuery) ([]entity.Task, int64, error)
+	List(ctx context.Context, userID uint64, query ListQuery) ([]ListItem, int64, error)
 	ListActive(ctx context.Context, userID, beforeID uint64) ([]entity.Task, error)
 	ExistsActive(ctx context.Context, userID uint64, activeKey string) (bool, error)
 
@@ -30,12 +30,19 @@ type Repository interface {
 }
 
 type ListQuery struct {
-	Page         int
-	PageSize     int
-	Type         string
-	Status       string
-	ResourceType string
-	ResourceID   uint64
+	Page          int
+	PageSize      int
+	Type          string
+	Status        string
+	ResourceType  string
+	ResourceID    uint64
+	CreatedFrom   time.Time
+	CreatedBefore time.Time
+}
+
+type ListItem struct {
+	entity.Task
+	ResourceName string
 }
 
 type repository struct {
@@ -57,16 +64,16 @@ func (r *repository) GetByID(ctx context.Context, userID uint64, taskID uint64) 
 }
 
 // List 按用户、任务类型、状态和关联资源分页查询任务。
-func (r *repository) List(ctx context.Context, userID uint64, query ListQuery) ([]entity.Task, int64, error) {
+func (r *repository) List(ctx context.Context, userID uint64, query ListQuery) ([]ListItem, int64, error) {
 	db := r.getDB(ctx).
 		Model(&entity.Task{}).
-		Where("user_id = ?", userID)
+		Where("task.user_id = ?", userID)
 
 	if query.Type != "" {
-		db = db.Where("type = ?", query.Type)
+		db = db.Where("task.type = ?", query.Type)
 	}
 	if query.Status != "" {
-		db = db.Where("status = ?", query.Status)
+		db = db.Where("task.status = ?", query.Status)
 	}
 	if query.ResourceType != "" {
 		db = db.Where("resource_type = ?", query.ResourceType)
@@ -74,15 +81,25 @@ func (r *repository) List(ctx context.Context, userID uint64, query ListQuery) (
 	if query.ResourceID != 0 {
 		db = db.Where("resource_id = ?", query.ResourceID)
 	}
+	if !query.CreatedFrom.IsZero() {
+		db = db.Where("task.created_at >= ?", query.CreatedFrom.Local())
+	}
+	if !query.CreatedBefore.IsZero() {
+		db = db.Where("task.created_at < ?", query.CreatedBefore.Local())
+	}
 
 	var total int64
 	if err := db.Count(&total).Error; err != nil {
 		return nil, 0, repo.WrapError(err)
 	}
 
-	var tasks []entity.Task
+	// 仅关联当前用户的资源，资源删除后仍保留历史任务。
+	var tasks []ListItem
 	err := db.
-		Order("id DESC").
+		Select("task.*, COALESCE(server.name, dst.name, '') AS resource_name").
+		Joins("LEFT JOIN server ON task.resource_type = ? AND server.id = task.resource_id AND server.user_id = task.user_id", entity.TaskResourceServer).
+		Joins("LEFT JOIN dst ON task.resource_type = ? AND dst.id = task.resource_id AND dst.user_id = task.user_id", entity.TaskResourceDst).
+		Order("task.id DESC").
 		Offset((query.Page - 1) * query.PageSize).
 		Limit(query.PageSize).
 		Find(&tasks).Error

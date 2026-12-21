@@ -20,11 +20,16 @@ type TaskResp struct {
 	UpdatedAt    time.Time  `json:"updatedAt"`
 }
 
+type TaskListItemResp struct {
+	TaskResp
+	ResourceName string `json:"resourceName"`
+}
+
 type TaskListResp struct {
-	List     []TaskResp `json:"list"`
-	Total    int64      `json:"total"`
-	Page     int        `json:"page"`
-	PageSize int        `json:"pageSize"`
+	List     []TaskListItemResp `json:"list"`
+	Total    int64              `json:"total"`
+	Page     int                `json:"page"`
+	PageSize int                `json:"pageSize"`
 }
 
 type TaskLogResp struct {

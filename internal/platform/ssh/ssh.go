@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const maxOutputBytes = 8 * 1024
+
 var ErrHostKeyMismatch = errors.New("ssh 主机公钥不匹配")
 
 type Config struct {
@@ -131,11 +133,14 @@ func (c *client) Close() error {
 	return c.client.Close()
 }
 
-// Write 加锁写入远程命令的输出缓冲区。
+// Write 只保留有限的诊断输出，超出部分仍正常消费。
 func (b *lockedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.Write(p)
+	if left := maxOutputBytes - b.buf.Len(); left > 0 {
+		b.buf.Write(p[:min(len(p), left)])
+	}
+	return len(p), nil
 }
 
 // String 加锁读取当前缓冲区的文本。
@@ -150,8 +155,10 @@ func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// exec 执行远程命令并合并输出，取消时关闭会话。
+// exec 创建会话也可能阻塞，取消时关闭连接以中断整个调用。
 func (c *client) exec(ctx context.Context, cmd string, stdin []byte) (string, error) {
+	stop := context.AfterFunc(ctx, func() { _ = c.client.Close() })
+	defer stop()
 	session, err := c.client.NewSession()
 	if err != nil {
 		return "", fmt.Errorf("ssh 会话创建失败: %w", err)
@@ -164,9 +171,6 @@ func (c *client) exec(ctx context.Context, cmd string, stdin []byte) (string, er
 	if stdin != nil {
 		session.Stdin = bytes.NewReader(stdin)
 	}
-
-	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
-	defer stop()
 
 	if err := session.Run(cmd); err != nil {
 		if ctx.Err() != nil {

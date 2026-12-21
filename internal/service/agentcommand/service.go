@@ -87,7 +87,8 @@ func (s *service) OnAck(serverID uint64, commandID string, ack protocol.Ack) {
 	if !ack.IsAccepted {
 		message := "Agent 拒绝执行命令"
 		switch ack.Reason {
-		case "已有命令在执行", "命令参数解析失败", "命令执行记录不可用", "命令 ID 无效", "命令已过期":
+		case protocol.RejectBusy, protocol.RejectInvalidPayload, protocol.RejectRecordUnavailable,
+			protocol.RejectInvalidCommandID, protocol.RejectExpiredCommand:
 			message = "Agent 拒绝执行：" + ack.Reason
 		}
 		s.finish(key, nil, message)

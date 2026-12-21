@@ -9,6 +9,7 @@ import (
 	"game-panel/internal/model/response"
 	"game-panel/internal/repository"
 	taskrepo "game-panel/internal/repository/task"
+	"sync"
 )
 
 type Service interface {
@@ -24,6 +25,7 @@ type Service interface {
 	AppendLog(ctx context.Context, task *entity.Task, content string)
 	Finish(ctx context.Context, taskID uint64, failure string, onSuccess func(context.Context) error)
 	Recover(ctx context.Context, enqueueInstall func(uint64)) error
+	RunFinalizer(ctx context.Context)
 }
 
 type Notifier interface {
@@ -40,9 +42,10 @@ type Spec struct {
 }
 
 type service struct {
-	taskRepo  taskrepo.Repository
-	txManager repository.Transaction
-	notifier  Notifier
+	taskRepo        taskrepo.Repository
+	txManager       repository.Transaction
+	notifier        Notifier
+	pendingFailures sync.Map // taskID -> 仅待写入的失败原因，不保存执行回调
 }
 
 func NewService(taskRepo taskrepo.Repository, txManager repository.Transaction, notifier Notifier) Service {
@@ -66,14 +69,19 @@ func (s *service) List(ctx context.Context, userID uint64, req *request.ListTask
 	if req.ResourceID != 0 && req.ResourceType == "" {
 		return nil, apperr.BadRequest("指定资源ID时必须指定资源类型")
 	}
+	if !req.CreatedBefore.IsZero() && !req.CreatedFrom.Before(req.CreatedBefore) {
+		return nil, apperr.BadRequest("任务创建时间范围无效")
+	}
 
 	query := taskrepo.ListQuery{
-		Page:         req.Page,
-		PageSize:     req.PageSize,
-		Type:         req.Type,
-		Status:       req.Status,
-		ResourceType: req.ResourceType,
-		ResourceID:   req.ResourceID,
+		Page:          req.Page,
+		PageSize:      req.PageSize,
+		Type:          req.Type,
+		Status:        req.Status,
+		ResourceType:  req.ResourceType,
+		ResourceID:    req.ResourceID,
+		CreatedFrom:   req.CreatedFrom,
+		CreatedBefore: req.CreatedBefore,
 	}
 
 	tasks, total, err := s.taskRepo.List(ctx, userID, query)
@@ -81,8 +89,15 @@ func (s *service) List(ctx context.Context, userID uint64, req *request.ListTask
 		return nil, apperr.Internal(ctx, "任务列表查询失败", err, "userID", userID)
 	}
 
+	list := make([]response.TaskListItemResp, len(tasks))
+	for i := range tasks {
+		list[i] = response.TaskListItemResp{
+			TaskResp:     *response.ToTaskResp(&tasks[i].Task),
+			ResourceName: tasks[i].ResourceName,
+		}
+	}
 	return &response.TaskListResp{
-		List:     toTaskResps(tasks),
+		List:     list,
 		Total:    total,
 		Page:     req.Page,
 		PageSize: req.PageSize,

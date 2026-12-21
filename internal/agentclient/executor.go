@@ -1,12 +1,10 @@
 package agentclient
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"game-panel/internal/protocol"
-	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -65,9 +63,12 @@ func (e *Executor) Execute(ctx context.Context, payload protocol.CmdPayload, onL
 		return failed(err.Error())
 	}
 
-	pr, pw := io.Pipe()
 	cmd := exec.CommandContext(ctx, e.cfg.ScriptPath, args...)
-	cmd.Stdout, cmd.Stderr = pw, pw
+	if onLog != nil {
+		logs := &logWriter{onLog: onLog}
+		cmd.Stdout, cmd.Stderr = logs, logs
+		defer logs.Flush()
+	}
 	cmd.Env = append(os.Environ(), "DST_NO_AUTO_UPDATE=1")
 	if payload.Action == protocol.ActionInit {
 		cmd.Env = append(cmd.Env, "DST_TOKEN="+payload.ClusterToken)
@@ -75,15 +76,7 @@ func (e *Executor) Execute(ctx context.Context, payload protocol.CmdPayload, onL
 	killWithChildren(cmd)
 	cmd.WaitDelay = 5 * time.Second
 
-	logsDone := make(chan struct{})
-	go func() {
-		defer close(logsDone)
-		e.readOutput(pr, onLog)
-	}()
-
 	runErr := cmd.Run()
-	_ = pw.Close()
-	<-logsDone
 
 	result := &protocol.Result{Action: payload.Action, Slot: payload.Slot}
 	if runErr != nil {
@@ -123,20 +116,5 @@ func (e *Executor) buildArgs(payload protocol.CmdPayload) ([]string, error) {
 		return []string{payload.Action, strconv.Itoa(payload.Slot)}, nil
 	default:
 		return nil, fmt.Errorf("不支持操作 action=%s", payload.Action)
-	}
-}
-
-// readOutput 逐行转发脚本输出和读取错误。
-func (e *Executor) readOutput(r io.Reader, onLog LogFunc) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		if onLog != nil {
-			onLog(scanner.Text())
-		}
-	}
-
-	if err := scanner.Err(); err != nil && onLog != nil {
-		onLog(fmt.Sprintf("日志读取失败: %v", err))
 	}
 }

@@ -25,6 +25,7 @@ func registerV1Routes(r *gin.Engine, h Handlers, rateLimit, auth gin.HandlerFunc
 	protected := public.Group("", auth)
 	{
 		protected.GET("/auth/profile", h.Auth.GetProfile)
+		protected.GET("/dashboard", h.Dashboard.Overview)
 		protected.GET("/game-env", h.GameEnv.List)
 
 		serverGroup := protected.Group("/server")

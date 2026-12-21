@@ -20,6 +20,12 @@ const (
 	ActionStatus = "status"
 	ActionConfig = "config"
 
+	RejectBusy              = "已有命令在执行"
+	RejectInvalidPayload    = "命令参数解析失败"
+	RejectRecordUnavailable = "命令执行记录不可用"
+	RejectInvalidCommandID  = "命令 ID 无效"
+	RejectExpiredCommand    = "命令已过期"
+
 	FileClusterINI         = "cluster.ini"
 	FileClusterToken       = "cluster_token.txt"
 	FileMasterModOverrides = "Master/modoverrides.lua"

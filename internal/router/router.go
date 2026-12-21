@@ -5,6 +5,7 @@ import (
 	"game-panel/internal/config"
 	"game-panel/internal/handler/v1/agent"
 	"game-panel/internal/handler/v1/auth"
+	"game-panel/internal/handler/v1/dashboard"
 	"game-panel/internal/handler/v1/dst"
 	"game-panel/internal/handler/v1/gameenv"
 	"game-panel/internal/handler/v1/realtime"
@@ -20,6 +21,7 @@ import (
 
 type Handlers struct {
 	Auth      *auth.Handler
+	Dashboard *dashboard.Handler
 	GameEnv   *gameenv.Handler
 	Server    *server.Handler
 	ServerMod *servermod.Handler

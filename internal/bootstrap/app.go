@@ -7,6 +7,7 @@ import (
 	"game-panel/internal/config"
 	agenthandler "game-panel/internal/handler/v1/agent"
 	authhandler "game-panel/internal/handler/v1/auth"
+	dashboardhandler "game-panel/internal/handler/v1/dashboard"
 	dsthandler "game-panel/internal/handler/v1/dst"
 	gameenvhandler "game-panel/internal/handler/v1/gameenv"
 	realtimehandler "game-panel/internal/handler/v1/realtime"
@@ -23,6 +24,7 @@ import (
 	"game-panel/internal/realtime"
 	"game-panel/internal/repository"
 	"game-panel/internal/repository/cache"
+	dashboardrepo "game-panel/internal/repository/dashboard"
 	dstrepo "game-panel/internal/repository/dst"
 	gameenvrepo "game-panel/internal/repository/gameenv"
 	serverrepo "game-panel/internal/repository/server"
@@ -36,6 +38,7 @@ import (
 	"game-panel/internal/service/agentinstall"
 	authservice "game-panel/internal/service/auth"
 	captchaservice "game-panel/internal/service/captcha"
+	dashboardservice "game-panel/internal/service/dashboard"
 	dstservice "game-panel/internal/service/dst"
 	gamedeployservice "game-panel/internal/service/gamedeploy"
 	gameenvservice "game-panel/internal/service/gameenv"
@@ -121,6 +124,7 @@ func Run(configPath string) error {
 	modCache := cache.NewModCache(rdb)
 
 	agentService := agentmanager.NewService(agentHub)
+	dashboardService := dashboardservice.NewService(dashboardrepo.NewRepository(sqlite), agentService)
 	taskService := taskservice.NewService(taskRepo, txManager, realtimeHub)
 	agentCommands := agentcommand.NewService(taskService, agentService)
 
@@ -135,6 +139,7 @@ func Run(configPath string) error {
 		encryptor,
 		jwtManager,
 		ssh.NewDialer(),
+		limiter,
 		agentService,
 	)
 	serverService := serverservice.NewService(dstRepo, serverRepo, serverModRepo, taskService, metricsCache, txManager, encryptor, agentInstaller, agentService)
@@ -169,6 +174,7 @@ func Run(configPath string) error {
 
 	engine, err := router.InitRouter(cfg.Server, limiter, authService, router.Handlers{
 		Auth:      authHandler,
+		Dashboard: dashboardhandler.NewHandler(dashboardService),
 		GameEnv:   gameEnvHandler,
 		Server:    serverHandler,
 		ServerMod: serverModHandler,
@@ -184,6 +190,10 @@ func Run(configPath string) error {
 	if err := taskService.Recover(context.Background(), agentInstaller.Enqueue); err != nil {
 		return fmt.Errorf("任务恢复失败: %w", err)
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go taskService.RunFinalizer(ctx)
 
 	return RunHTTPServer(cfg.Server, engine)
 }

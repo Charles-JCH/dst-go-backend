@@ -13,7 +13,11 @@ import (
 	"time"
 )
 
-const writeTimeout = 5 * time.Second
+const (
+	writeTimeout     = 5 * time.Second
+	maxFinishRetries = 3
+	finalizeInterval = 30 * time.Second
+)
 
 // Create 在同一事务内准备业务数据并创建互斥任务，提交后推送。
 func (s *service) Create(ctx context.Context, prepare func(context.Context) (*Spec, error)) (*entity.Task, error) {
@@ -97,7 +101,7 @@ func (s *service) UpdateStage(ctx context.Context, taskID uint64, stage, message
 func (s *service) Finish(ctx context.Context, taskID uint64, failure string, onSuccess func(context.Context) error) {
 	ctx = context.WithoutCancel(ctx)
 	if failure != "" {
-		s.fail(ctx, taskID, failure)
+		s.fail(ctx, taskID, failure, 0)
 		return
 	}
 
@@ -117,7 +121,7 @@ func (s *service) Finish(ctx context.Context, taskID uint64, failure string, onS
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "任务结果保存失败", "taskID", taskID, "error", err)
-		s.fail(ctx, taskID, "执行成功，但结果保存失败，请检查服务器状态")
+		s.fail(ctx, taskID, "执行成功，但结果保存失败，请检查服务器状态", 0)
 		return
 	}
 	s.publish(task)
@@ -150,23 +154,64 @@ func (s *service) Recover(ctx context.Context, enqueueInstall func(uint64)) erro
 	}
 }
 
-// fail 保存失败状态，数据库忙或超时时仅重试状态写入。
-func (s *service) fail(ctx context.Context, taskID uint64, message string) {
+// RunFinalizer 只补写已收到终态的任务，不按运行时长推断任务是否结束。
+func (s *service) RunFinalizer(ctx context.Context) {
+	ticker := time.NewTicker(finalizeInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.flushFailures(ctx)
+		}
+	}
+}
+
+// fail 短时间内最多重试三次，仍然繁忙时交给统一的补偿流程。
+func (s *service) fail(ctx context.Context, taskID uint64, message string, retries int) {
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
-	task, err := s.taskRepo.Finish(ctx, taskID, entity.TaskStatusFailed, message)
-	switch {
-	case err == nil:
-		s.publish(task)
-	case errors.Is(err, taskrepo.ErrStatusConflict):
+	err := s.saveFailure(ctx, taskID, message)
+	if err == nil {
 		return
-	case errors.Is(err, repository.ErrBusy), ctx.Err() == context.DeadlineExceeded:
-		time.AfterFunc(writeTimeout, func() {
-			s.fail(context.Background(), taskID, message)
-		})
-	default:
-		slog.ErrorContext(ctx, "任务失败状态保存失败", "taskID", taskID, "error", err)
 	}
+	canRetry := errors.Is(err, repository.ErrBusy) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded
+	if canRetry && retries < maxFinishRetries {
+		time.AfterFunc(writeTimeout, func() {
+			s.fail(context.Background(), taskID, message, retries+1)
+		})
+		return
+	}
+	if canRetry {
+		s.pendingFailures.LoadOrStore(taskID, message)
+	}
+	slog.ErrorContext(ctx, "任务失败状态保存失败", "taskID", taskID, "retries", retries, "error", err)
+}
+
+// flushFailures 每轮共享一个写入时限。数据库仍忙时立即结束本轮。
+func (s *service) flushFailures(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	s.pendingFailures.Range(func(key, value any) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		err := s.saveFailure(ctx, key.(uint64), value.(string))
+		return !errors.Is(err, repository.ErrBusy)
+	})
+}
+
+func (s *service) saveFailure(ctx context.Context, taskID uint64, message string) error {
+	task, err := s.taskRepo.Finish(ctx, taskID, entity.TaskStatusFailed, message)
+	if err != nil && !errors.Is(err, taskrepo.ErrStatusConflict) {
+		return err
+	}
+	s.pendingFailures.Delete(taskID)
+	if err == nil {
+		s.publish(task)
+	}
+	return nil
 }
 
 // activeKey 生成同一服务器上安装和命令任务共用的互斥键。

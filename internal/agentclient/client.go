@@ -120,7 +120,7 @@ func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn) error {
 		case protocol.TypeCommand:
 			var payload protocol.CmdPayload
 			if err := json.Unmarshal(env.Payload, &payload); err != nil {
-				_ = c.sendAck(conn, env.ID, protocol.Ack{IsAccepted: false, Reason: "命令参数解析失败"})
+				c.reject(ctx, conn, env.ID, protocol.RejectInvalidPayload)
 				continue
 			}
 			go c.handleCommand(ctx, conn, env.ID, payload)
@@ -167,7 +167,7 @@ func (c *Client) send(conn *websocket.Conn, id string, msgType string, payload a
 func (c *Client) handleCommand(ctx context.Context, conn *websocket.Conn, id string, payload protocol.CmdPayload) {
 	taskID, err := strconv.ParseUint(id, 10, 64)
 	if err != nil || taskID == 0 {
-		c.reject(ctx, conn, id, "命令 ID 无效")
+		c.reject(ctx, conn, id, protocol.RejectInvalidCommandID)
 		return
 	}
 	isAcquired, isDuplicate := c.executor.Acquire(id)
@@ -175,7 +175,7 @@ func (c *Client) handleCommand(ctx context.Context, conn *websocket.Conn, id str
 		return
 	}
 	if !isAcquired {
-		c.reject(ctx, conn, id, "已有命令在执行")
+		c.reject(ctx, conn, id, protocol.RejectBusy)
 		return
 	}
 	defer c.executor.Release()
@@ -184,11 +184,11 @@ func (c *Client) handleCommand(ctx context.Context, conn *websocket.Conn, id str
 	record, err := loadCommand(path)
 	if err != nil {
 		slog.ErrorContext(ctx, "命令记录读取失败", "commandID", id, "error", err)
-		c.reject(ctx, conn, id, "命令执行记录不可用")
+		c.reject(ctx, conn, id, protocol.RejectRecordUnavailable)
 		return
 	}
 	if taskID < record.ID {
-		c.reject(ctx, conn, id, "命令已过期")
+		c.reject(ctx, conn, id, protocol.RejectExpiredCommand)
 		return
 	}
 	if taskID == record.ID {

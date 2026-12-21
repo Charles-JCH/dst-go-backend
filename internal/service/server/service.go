@@ -23,6 +23,26 @@ import (
 
 const metricsFreshness = 2 * time.Minute
 
+var (
+	globalIPv6 = netip.MustParsePrefix("2000::/3")
+	// IsGlobalUnicast 和 IsPrivate 未排除的共享、文档、测试和协议专用网段。
+	specialNetworks = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),
+		netip.MustParsePrefix("100.64.0.0/10"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("192.0.2.0/24"),
+		netip.MustParsePrefix("192.88.99.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("198.51.100.0/24"),
+		netip.MustParsePrefix("203.0.113.0/24"),
+		netip.MustParsePrefix("240.0.0.0/4"),
+		netip.MustParsePrefix("2001::/23"),
+		netip.MustParsePrefix("2001:db8::/32"),
+		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("3fff::/20"),
+	}
+)
+
 type Service interface {
 	Create(ctx context.Context, userID uint64, req *request.CreateServerReq) (*response.ServerResp, error)
 	GetByID(ctx context.Context, userID uint64, serverID uint64) (*response.ServerResp, error)
@@ -75,28 +95,26 @@ func NewService(
 	}
 }
 
-// Create 同一事务内写入服务器和安装任务，提交后再入队。
+// Create 先验证 SSH，再在同一事务内写入服务器和安装任务，提交后入队。
 func (s *service) Create(ctx context.Context, userID uint64, req *request.CreateServerReq) (*response.ServerResp, error) {
-	name := strings.TrimSpace(req.Name)
-
 	addr, err := netip.ParseAddr(req.IP)
 	if err != nil || addr.Zone() != "" {
 		return nil, apperr.BadRequest("服务器IP无效")
 	}
-	ip := addr.Unmap().String()
-
-	password, err := s.encryptor.Encrypt(req.Password)
-	if err != nil {
-		return nil, apperr.InternalWithLog(ctx, "SSH密码加密失败", "服务器创建失败", err)
+	addr = addr.Unmap()
+	if !isPublicIP(addr) {
+		return nil, apperr.BadRequest("请填写服务器的公网 IP")
 	}
 	server := &entity.Server{
-		Name:     name,
-		IP:       ip,
+		Name:     strings.TrimSpace(req.Name),
+		IP:       addr.String(),
 		Port:     req.Port,
 		Username: req.Username,
-		Password: password,
 		GameEnv:  []entity.GameEnvRef{},
 		UserID:   userID,
+	}
+	if err := s.setSSHCredentials(ctx, server, req.Password); err != nil {
+		return nil, err
 	}
 
 	installTask, err := s.tasks.Create(ctx, func(txCtx context.Context) (*taskservice.Spec, error) {
@@ -142,19 +160,24 @@ func (s *service) List(ctx context.Context, userID uint64, req *request.ListServ
 	}, nil
 }
 
-// Update 更新服务器信息，重设 SSH 密码时清除原主机公钥。
+// Update 只在重新填写 SSH 密码时验证连接，并一起更新密码和主机公钥。
 func (s *service) Update(ctx context.Context, userID uint64, serverID uint64, req *request.UpdateServerReq) error {
-	name := strings.TrimSpace(req.Name)
-
-	fields := serverrepo.UpdateFields{Name: name}
+	fields := serverrepo.UpdateFields{Name: strings.TrimSpace(req.Name)}
 	if req.Password != nil {
-		password, err := s.encryptor.Encrypt(*req.Password)
-		if err != nil {
-			return apperr.InternalWithLog(ctx, "SSH密码加密失败", "服务器更新失败", err, "userID", userID, "serverID", serverID)
+		server, err := s.serverRepo.GetByID(ctx, userID, serverID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return apperr.NotFound("服务器不存在")
 		}
-		empty := ""
-		fields.Password = &password
-		fields.SSHHostKey = &empty
+		if err != nil {
+			return apperr.InternalWithLog(ctx, "服务器查询失败", "服务器更新失败", err, "userID", userID, "serverID", serverID)
+		}
+		// 重装系统后可通过重新填写密码绑定新主机公钥。
+		server.SSHHostKey = ""
+		if err := s.setSSHCredentials(ctx, server, *req.Password); err != nil {
+			return err
+		}
+		fields.Password = &server.Password
+		fields.SSHHostKey = &server.SSHHostKey
 	}
 
 	err := s.serverRepo.Update(ctx, userID, serverID, fields)
@@ -249,6 +272,34 @@ func (s *service) ListMetrics(ctx context.Context, userID uint64, serverID uint6
 		list = append(list, *response.ToMetricsResp(&metrics[i]))
 	}
 	return &response.MetricsListResp{List: list}, nil
+}
+
+// isPublicIP 仅用于新增服务器，已有服务器仍使用原地址。
+func isPublicIP(addr netip.Addr) bool {
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() || (addr.Is6() && !globalIPv6.Contains(addr)) {
+		return false
+	}
+	for _, network := range specialNetworks {
+		if network.Contains(addr) {
+			return false
+		}
+	}
+	return true
+}
+
+// setSSHCredentials 仅在验证通过后设置密码密文和主机公钥。
+func (s *service) setSSHCredentials(ctx context.Context, server *entity.Server, password string) error {
+	hostKey, err := s.installer.CheckConnection(ctx, server, password)
+	if err != nil {
+		return err
+	}
+	encrypted, err := s.encryptor.Encrypt(password)
+	if err != nil {
+		return apperr.InternalWithLog(ctx, "SSH 密码加密失败", "服务器保存失败", err, "userID", server.UserID)
+	}
+	server.Password = encrypted
+	server.SSHHostKey = hostKey
+	return nil
 }
 
 func newInstallTask(userID, serverID uint64) *taskservice.Spec {
