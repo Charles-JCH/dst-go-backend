@@ -1,6 +1,7 @@
 package steam
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,10 +49,11 @@ type Client interface {
 }
 
 type SearchQuery struct {
-	Text   string
-	Sort   string
-	Cursor string
-	Size   int
+	Text         string
+	Sort         string
+	Cursor       string
+	Size         int
+	RequiredTags []string
 }
 
 type SearchResult struct {
@@ -66,6 +68,7 @@ type Mod struct {
 	FileType   int
 	Title      string
 	PreviewURL string
+	Tags       []string
 }
 
 type client struct {
@@ -74,35 +77,36 @@ type client struct {
 }
 
 type queryFilesInput struct {
-	QueryType  uint32 `json:"query_type"`
-	AppID      uint32 `json:"appid"`
-	Cursor     string `json:"cursor"`
-	NumPerPage int    `json:"numperpage"`
-	FileType   int    `json:"filetype"`
-	SearchText string `json:"search_text,omitempty"`
-	Days       uint32 `json:"days,omitempty"`
+	QueryType              uint32   `json:"query_type"`
+	AppID                  uint32   `json:"appid"`
+	Cursor                 string   `json:"cursor"`
+	NumPerPage             int      `json:"numperpage"`
+	FileType               int      `json:"filetype"`
+	SearchText             string   `json:"search_text,omitempty"`
+	Days                   uint32   `json:"days,omitempty"`
+	RequiredTags           []string `json:"requiredtags,omitempty"`
+	MatchAllTags           bool     `json:"match_all_tags"`
+	ReturnDetails          bool     `json:"return_details"`
+	ReturnShortDescription bool     `json:"return_short_description"`
 }
 
 type fileDetails struct {
 	ID         json.Number `json:"publishedfileid"`
 	Result     int         `json:"result"`
-	AppID      uint32      `json:"consumer_appid"`
+	AppID      uint32      `json:"consumer_app_id"`
 	FileType   int         `json:"file_type"`
 	Title      string      `json:"title"`
 	PreviewURL string      `json:"preview_url"`
+	Tags       []struct {
+		Tag string `json:"tag"`
+	} `json:"tags"`
 }
 
-type queryFilesResponse struct {
+type publishedFilesResponse struct {
 	Response struct {
 		Total      int           `json:"total"`
 		NextCursor string        `json:"next_cursor"`
 		Details    []fileDetails `json:"publishedfiledetails"`
-	} `json:"response"`
-}
-
-type fileDetailsResponse struct {
-	Response struct {
-		Details []fileDetails `json:"publishedfiledetails"`
 	} `json:"response"`
 }
 
@@ -124,12 +128,16 @@ func (c *client) SearchMods(ctx context.Context, appID uint32, query SearchQuery
 	}
 
 	input := queryFilesInput{
-		QueryType:  defaultQueryType,
-		AppID:      appID,
-		Cursor:     query.Cursor,
-		NumPerPage: query.Size,
-		FileType:   FileTypeItem,
-		SearchText: query.Text,
+		QueryType:              defaultQueryType,
+		AppID:                  appID,
+		Cursor:                 query.Cursor,
+		NumPerPage:             query.Size,
+		FileType:               FileTypeItem,
+		SearchText:             query.Text,
+		RequiredTags:           query.RequiredTags,
+		MatchAllTags:           false,
+		ReturnDetails:          true,
+		ReturnShortDescription: true,
 	}
 	if input.Cursor == "" {
 		input.Cursor = "*"
@@ -154,13 +162,13 @@ func (c *client) SearchMods(ctx context.Context, appID uint32, query SearchQuery
 	if err != nil {
 		return nil, fmt.Errorf("steam 搜索请求创建失败: %w", err)
 	}
-	var resp queryFilesResponse
+	var resp publishedFilesResponse
 	if err := c.do(req, &resp); err != nil {
 		return nil, err
 	}
 
 	result := &SearchResult{
-		Mods:       toMods(resp.Response.Details),
+		Mods:       toMods(resp.Response.Details, appID),
 		Total:      resp.Response.Total,
 		NextCursor: resp.Response.NextCursor,
 	}
@@ -196,11 +204,11 @@ func (c *client) getModsBatch(ctx context.Context, modIDs []string) ([]Mod, erro
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	var resp fileDetailsResponse
+	var resp publishedFilesResponse
 	if err := c.do(req, &resp); err != nil {
 		return nil, err
 	}
-	return toMods(resp.Response.Details), nil
+	return toMods(resp.Response.Details, 0), nil
 }
 
 // do 请求 Steam 并解析响应，避免错误信息泄露 API 密钥。
@@ -225,18 +233,23 @@ func (c *client) do(req *http.Request, out any) error {
 }
 
 // toMods 筛选有效条目并将预览图地址转换为 HTTPS。
-func toMods(details []fileDetails) []Mod {
+func toMods(details []fileDetails, searchAppID uint32) []Mod {
 	mods := make([]Mod, 0, len(details))
 	for _, d := range details {
 		if d.Result != 0 && d.Result != resultOK {
 			continue
 		}
+		tags := make([]string, len(d.Tags))
+		for i, tag := range d.Tags {
+			tags[i] = tag.Tag
+		}
 		mods = append(mods, Mod{
 			ID:         d.ID.String(),
-			AppID:      d.AppID,
+			AppID:      cmp.Or(d.AppID, searchAppID),
 			FileType:   d.FileType,
 			Title:      d.Title,
 			PreviewURL: strings.Replace(d.PreviewURL, "http://", "https://", 1),
+			Tags:       tags,
 		})
 	}
 	return mods

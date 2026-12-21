@@ -21,6 +21,8 @@ import (
 
 const workshopItemURL = "https://steamcommunity.com/sharedfiles/filedetails/?id="
 
+var serverModTags = []string{"server_only_mod", "all_clients_require_mod"}
+
 var gameApps = map[string]uint32{
 	entity.GameCodeDst: 322330,
 }
@@ -61,10 +63,11 @@ func (s *service) Search(ctx context.Context, userID uint64, serverID uint64, ga
 		return nil, err
 	}
 	result, err := s.steam.SearchMods(ctx, appID, steam.SearchQuery{
-		Text:   strings.TrimSpace(req.Keyword),
-		Sort:   req.Sort,
-		Cursor: req.Cursor,
-		Size:   req.PageSize,
+		Text:         strings.TrimSpace(req.Keyword),
+		Sort:         req.Sort,
+		Cursor:       req.Cursor,
+		Size:         req.PageSize,
+		RequiredTags: serverModTags,
 	})
 	if err != nil {
 		return nil, unavailable(ctx, "创意工坊模组搜索失败", err, "userID", userID, "serverID", serverID)
@@ -80,8 +83,7 @@ func (s *service) Search(ctx context.Context, userID uint64, serverID uint64, ga
 
 	list := make([]response.ModResp, 0, len(result.Mods))
 	for _, mod := range result.Mods {
-		info := entity.ModInfo{ModID: mod.ID, Name: mod.Title, Img: mod.PreviewURL}
-		list = append(list, newModResp(info, added[mod.ID], true))
+		list = append(list, newModResp(modInfo(mod), added[mod.ID], true))
 	}
 	return &response.ModSearchResp{List: list, Total: result.Total, NextCursor: result.NextCursor}, nil
 }
@@ -122,13 +124,10 @@ func (s *service) Add(ctx context.Context, userID uint64, serverID uint64, gameC
 		return nil, apperr.Internal(ctx, "已添加模组查询失败", err, "serverID", serverID)
 	}
 	if added[id] {
-		infos, err := s.modCache.GetMany(ctx, gameCode, []string{id})
-		if err != nil {
-			slog.WarnContext(ctx, "模组信息缓存读取失败", "error", err)
-		}
+		infos, removed := s.modInfos(ctx, appID, gameCode, []string{id})
 		info := infos[id]
 		info.ModID = id
-		resp := newModResp(info, true, true)
+		resp := newModResp(info, true, !removed[id])
 		return &resp, nil
 	}
 
@@ -136,10 +135,10 @@ func (s *service) Add(ctx context.Context, userID uint64, serverID uint64, gameC
 	if err != nil {
 		return nil, unavailable(ctx, "创意工坊模组校验失败", err, "userID", userID, "serverID", serverID, "modID", req.ModID)
 	}
-	if len(mods) != 1 || mods[0].ID != id || !isGameMod(mods[0], appID) {
-		return nil, apperr.BadRequest("模组不存在，或不是该游戏的模组")
+	if len(mods) != 1 || mods[0].ID != id || !isServerMod(mods[0], appID) {
+		return nil, apperr.BadRequest("模组不存在或不支持在该游戏服务器上启用")
 	}
-	mod := mods[0]
+	info := modInfo(mods[0])
 
 	err = s.txManager.ExecTx(ctx, func(txCtx context.Context) error {
 		if _, err := s.serverRepo.GetByID(txCtx, userID, serverID); err != nil {
@@ -148,7 +147,7 @@ func (s *service) Add(ctx context.Context, userID uint64, serverID uint64, gameC
 		return s.serverModRepo.Create(txCtx, &entity.ServerMod{
 			ServerID: serverID,
 			GameCode: gameCode,
-			ModID:    mod.ID,
+			ModID:    id,
 			UserID:   userID,
 		})
 	})
@@ -156,10 +155,9 @@ func (s *service) Add(ctx context.Context, userID uint64, serverID uint64, gameC
 		return nil, apperr.NotFound("服务器不存在")
 	}
 	if err != nil && !errors.Is(err, repository.ErrDuplicate) {
-		return nil, apperr.Internal(ctx, "模组添加失败", err, "userID", userID, "serverID", serverID, "modID", mod.ID)
+		return nil, apperr.Internal(ctx, "模组添加失败", err, "userID", userID, "serverID", serverID, "modID", id)
 	}
 
-	info := entity.ModInfo{ModID: mod.ID, Name: mod.Title, Img: mod.PreviewURL}
 	s.cacheInfos(ctx, gameCode, []entity.ModInfo{info})
 	resp := newModResp(info, true, true)
 	return &resp, nil
@@ -246,10 +244,10 @@ func (s *service) modInfos(ctx context.Context, appID uint32, gameCode string, m
 	}
 	fetched := make([]entity.ModInfo, 0, len(mods))
 	for _, mod := range mods {
-		if !isGameMod(mod, appID) {
+		if !isServerMod(mod, appID) {
 			continue
 		}
-		info := entity.ModInfo{ModID: mod.ID, Name: mod.Title, Img: mod.PreviewURL}
+		info := modInfo(mod)
 		infos[mod.ID] = info
 		fetched = append(fetched, info)
 	}
@@ -271,9 +269,13 @@ func (s *service) cacheInfos(ctx context.Context, gameCode string, infos []entit
 	}
 }
 
-// isGameMod 判断创意工坊条目是否为指定游戏的普通模组。
-func isGameMod(mod steam.Mod, appID uint32) bool {
-	return mod.AppID == appID && mod.FileType == steam.FileTypeItem
+func isServerMod(mod steam.Mod, appID uint32) bool {
+	return mod.AppID == appID && mod.FileType == steam.FileTypeItem &&
+		slices.ContainsFunc(serverModTags, func(tag string) bool { return slices.Contains(mod.Tags, tag) })
+}
+
+func modInfo(mod steam.Mod) entity.ModInfo {
+	return entity.ModInfo{ModID: mod.ID, Name: mod.Title, Img: mod.PreviewURL}
 }
 
 func newModResp(info entity.ModInfo, isAdded bool, isAvailable bool) response.ModResp {
