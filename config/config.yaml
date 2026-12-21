@@ -81,6 +81,6 @@ agent:
   online_timeout: "60s"           # 启动 Agent 后等待其连上平台的时间
 
 steam:
-  api_key: ""  # 创意工坊搜索需要，登录 Steam 后在 https://steamcommunity.com/dev/apikey 申请；不填则无法搜索模组
+  api_key: "D8AE5A10AE376A2D972C547F2D0D7E27"  # 创意工坊搜索需要，登录 Steam 后在 https://steamcommunity.com/dev/apikey 申请；不填则无法搜索模组
   base_url: "https://api.steampowered.com"  # 访问不稳定时可换成自己的代理地址
   timeout: "10s"
